@@ -1889,11 +1889,12 @@ function thinkInBackground(game, level) {
     const id = ++aiSeq;
     return new Promise((resolve) => {
       aiWaiting.set(id, resolve);
-      // Pas de réponse en 8 s : on abandonne ce fil et on calcule ici.
+      // Pas de réponse en 20 s (fil bloqué) : on abandonne ce fil et on calcule ici.
+      // Le robot limite lui-même son temps de réflexion : ce cas ne devrait pas arriver.
       window.setTimeout(() => {
         if (!aiWaiting.has(id)) return;
         dropAiWorker();
-      }, 8000);
+      }, 20000);
       aiWorker.postMessage({ id, game, level });
     });
   } catch {
@@ -5815,6 +5816,31 @@ function showAuthFace(face) {
     $("auth-password").autocomplete = auth.exists ? "current-password" : "new-password";
     hideSecrets();
   }
+  // Ouvert depuis un lien d'invitation : on le dit clairement, à chaque étape.
+  const invite = inviteWaiting();
+  if (invite && face !== "reset" && face !== "reset-request") {
+    $("auth-kicker").textContent = "Invitation";
+    const inApp = /FBAN|FBAV|Instagram|Messenger|Line\//i.test(navigator.userAgent || "")
+      ? " Tu as déjà un compte ? Ouvre plutôt ce lien dans Chrome ou Safari (menu ⋮ → « Ouvrir dans le navigateur »)."
+      : "";
+    $("auth-text").textContent = `On t’attend pour ${invite} ! Connecte-toi ou crée ton compte : tu arrives directement dans la salle d’attente.${inApp} ${$("auth-text").textContent}`;
+  }
+}
+
+/** « la partie » ou « le tournoi » si un lien d'invitation attend que la personne se connecte. */
+function inviteWaiting() {
+  if (pendingRoom) return "la partie";
+  if (pendingTourney) return "le tournoi";
+  return "";
+}
+
+/** Sur l'accueil : rappel qu'une invitation attend, tant que la personne n'est pas connectée. */
+function paintInviteBanner() {
+  const banner = $("invite-banner");
+  if (!banner) return;
+  const invite = inviteWaiting();
+  banner.hidden = !invite || isConnected();
+  if (invite) $("invite-banner-text").textContent = `On t’attend pour ${invite}.`;
 }
 
 async function openAuth() {
@@ -5914,6 +5940,7 @@ async function logout() {
 
 function leaveAuth() {
   $("auth-dialog").hidden = true;
+  paintInviteBanner();
 }
 
 function authHelp() {
@@ -5940,6 +5967,7 @@ function finishAuth(profile) {
   pullProfile();
   pullHistory();
   if (!$("screen-profile").hidden) fillProfileForm(loadProfile());
+  paintInviteBanner();
   if (pendingRoom) enterSharedRoom();
   if (pendingTourney) enterSharedTourney();
   else loadMyTourney();
@@ -6648,6 +6676,7 @@ function bind() {
   $("auth-form").addEventListener("submit", submitAuth);
   $("auth-known").addEventListener("click", alreadyAccount);
   $("auth-back").addEventListener("click", leaveAuth);
+  $("invite-banner-go").addEventListener("click", () => openAuth());
   $("auth-forgot").addEventListener("click", forgotPassword);
   $("profile-logout")?.addEventListener("click", logout);
   $("bell").addEventListener("click", openBell);

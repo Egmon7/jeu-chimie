@@ -25,8 +25,8 @@ export const V1_PROFILE = {
 const PROFILE = {
   easy: { ...V1_PROFILE.hard },
   medium: { ...V1_PROFILE.expert, deep: true },
-  hard: { depth: 3, window: 8, reply: 5, fork: 3, chain: 4, ms: 200, max: 500, v2: true },
-  expert: { depth: 4, window: 10, reply: 7, fork: 5, chain: 6, ms: 450, max: 1200, v2: true, deep: true },
+  hard: { depth: 3, window: 8, reply: 5, fork: 3, chain: 4, ms: 200, max: 500, v2: true, forkMs: 400 },
+  expert: { depth: 4, window: 10, reply: 7, fork: 5, chain: 6, ms: 450, max: 1200, v2: true, deep: true, forkMs: 600 },
 };
 // « Très difficile » est retiré : une ancienne partie à ce niveau joue comme l'Expert.
 PROFILE.veryhard = PROFILE.expert;
@@ -363,6 +363,53 @@ export function chooseMoveV1(game, difficulty = "medium") {
   return chooseWith(game, { ...(V1_PROFILE[difficulty] || V1_PROFILE.medium), deep: difficulty === "expert" }, difficulty === "easy");
 }
 
+/**
+ * Les points où l'adversaire, en jouant, se donnerait deux maisons à fermer d'un coup (double menace).
+ * Les joueurs battent le robot ainsi : il bloquait chaque menace seule, mais jamais la double menace à venir.
+ */
+export function forkPoints(game, opp, until = Infinity) {
+  const robotDots = aliveDots(game, 1 - opp);
+  if (!robotDots.length) return [];
+  // Les plus serrés d'abord : ce sont eux qui créent le plus souvent une double menace.
+  const candidates = focus(game, opp, 1)
+    .filter((move) => tightness(game, opp, move) >= 1 && nearestDot(robotDots, move) <= 2)
+    .sort((a, b) => tightness(game, opp, b) - tightness(game, opp, a) || prefer(game, a, b))
+    .slice(0, 40);
+  const found = [];
+  for (const move of candidates) {
+    // Temps limité : un téléphone lent vérifie moins de points, mais ne fait jamais attendre longtemps.
+    if (performance.now() > until) break;
+    const copy = cloneGame(game);
+    copy.current = opp;
+    const result = applyMove(copy, move);
+    if (!result.ok || result.completed > 0 || result.eaten > 0 || copy.status !== "playing") continue;
+    const threats = winningMoves(copy, opp).length;
+    if (threats >= 2) found.push({ move, threats });
+  }
+  found.sort((a, b) => b.threats - a.threats || tightness(game, 1 - opp, b.move) - tightness(game, 1 - opp, a.move) || prefer(game, a.move, b.move));
+  return found;
+}
+
+/** Parmi ces points, celui qui laisse le moins de doubles menaces à l'adversaire une fois occupé. */
+function leastForks(game, player, forks, until) {
+  let best = forks[0].move;
+  let bestLeft = Infinity;
+  for (const { move } of forks) {
+    if (performance.now() > until) break;
+    const copy = cloneGame(game);
+    copy.current = player;
+    const result = applyMove(copy, move);
+    if (!result.ok) continue;
+    const left = copy.status === "playing" ? forkPoints(copy, 1 - player, until).length : 0;
+    if (left < bestLeft) {
+      bestLeft = left;
+      best = move;
+      if (left === 0) break;
+    }
+  }
+  return best;
+}
+
 function chooseWith(game, base, noBlock) {
   const moves = legalMoves(game);
   if (!moves.length || game.status !== "playing") return null;
@@ -381,6 +428,14 @@ function chooseWith(game, base, noBlock) {
   if (!noBlock) {
     const block = bestImmediate(game, 1 - player, false);
     if (block) return block;
+  }
+  if (profile.v2) {
+    // Prendre d'abord le point qui donnerait une double menace à l'adversaire. S'il en a plusieurs,
+    // choisir celui qui lui en laisse le moins ensuite.
+    const until = performance.now() + (profile.forkMs || 400);
+    const forks = forkPoints(game, 1 - player, until);
+    if (forks.length === 1) return forks[0].move;
+    if (forks.length > 1) return leastForks(game, player, forks.slice(0, 6), until);
   }
   return searchRoot(game, player, profile);
 }

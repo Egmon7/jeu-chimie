@@ -741,6 +741,9 @@ body.keyboard .chat-log { min-height: 40px; max-height: 84px; }
 }
 .match-clock.low { color: #e23d3d; }
 .time-note { margin: 8px 0 0; color: #9aa8ba; font-size: 0.86rem; }
+/* Rappel sur l'accueil : une invitation attend que la personne se connecte. */
+.invite-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; margin: 14px auto 4px; padding: 10px 14px; max-width: 420px; border: 1px solid rgba(231, 197, 106, 0.6); border-radius: 12px; background: rgba(231, 197, 106, 0.1); color: #f4f6f8; font-weight: 600; }
+.invite-banner[hidden] { display: none; }
 .win-rule { margin: 8px 0 0; color: #e7c56a; font-size: 0.9rem; font-weight: 600; }
 .lobby-quick { display: grid; gap: 8px; margin: 10px 0 4px; text-align: left; }
 .lobby-quick[hidden] { display: none; }
