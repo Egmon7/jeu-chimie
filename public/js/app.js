@@ -1,9 +1,13 @@
 import { ROBOT_VERSION, chooseMove } from "./ai.js";
 import { Sounds } from "./audio.js";
 import { ONLINE_SUCCESS, defisNow, msUntilRenew } from "./defis.js";
+import { OFFER_SLOTS, RARITY, basePrice, SHOP_ITEMS, SHOP_KINDS, SHOP_PENS, iconSvg, itemSlots, lookPart, pensTooClose, reactionIcon, shopItem } from "./shop.js";
 import {
   abandon,
   applyMove,
+  basePens,
+  BASE_PENS,
+  COLORS as PEN_HEX,
   canCatch,
   closeByHand,
   createGame,
@@ -49,6 +53,13 @@ const COLOR_LABEL = {
   green: "Vert",
   purple: "Violet",
   orange: "Orange",
+  turquoise: "Turquoise",
+  framboise: "Framboise",
+  bordeaux: "Bordeaux",
+  foret: "Vert forêt",
+  ciel: "Bleu ciel",
+  or: "Or",
+  argent: "Argent",
 };
 
 const REASON = {
@@ -113,9 +124,10 @@ const SCREEN_BY_PAGE = {
   rank: "screen-rank",
   badges: "screen-badges",
   admin: "screen-admin",
+  shop: "screen-shop",
 };
 
-const SHELL_PAGES = new Set(["home", "modes", "setup", "profile", "progress", "rank", "badges", "history", "admin"]);
+const SHELL_PAGES = new Set(["home", "modes", "setup", "profile", "progress", "rank", "badges", "history", "admin", "shop"]);
 
 function pageOf(id) {
   return Object.keys(SCREEN_BY_PAGE).find((key) => SCREEN_BY_PAGE[key] === id) || "home";
@@ -736,7 +748,7 @@ function defiCard(item) {
   const gain = item.xpGiven == null ? "" : item.xpGiven >= item.xp ? ` · +${item.xpGiven} XP` : ` · +${item.xpGiven} XP (plafond)`;
   const state = item.done ? `<em class="defi-done">✓ Réussi${gain}</em>` : `<em>${item.value} / ${item.goal}</em>`;
   return `<article class="defi-card${item.done ? " is-done" : ""}${item.anti ? " is-anti" : ""}">
-    <header><strong>${esc(item.name)}</strong><span>+${item.xp} XP</span></header>
+    <header><strong>${esc(item.name)}</strong><span>+${item.xp} XP${item.coins ? ` · ${item.coins} pièces` : ""}</span></header>
     ${tag}<p>${esc(item.text)}</p>
     <div class="defi-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${item.goal}" aria-valuenow="${item.value}"><i style="width:${pct}%"></i></div>
     ${state}
@@ -921,7 +933,7 @@ function paintBoard() {
     const rank = Number(row.rank);
     card.className = `podium-card rank-${rank}${row.you ? " you" : ""}`;
     if (row.id) card.dataset.player = row.id;
-    card.innerHTML = `<img class="podium-medal" src="img/medaille-${rank}.png" alt=""><span class="face">${faceMarkup(row.photo, true)}</span>${row.you ? `<em class="you-tag">Toi</em>` : ""}${rankNameButton(row)}<p class="podium-xp">${Number(row.xp) || 0} XP</p>`;
+    card.innerHTML = `<img class="podium-medal" src="img/medaille-${rank}.png" alt="">${faceSpan(row.photo, row.look, true)}${row.you ? `<em class="you-tag">Toi</em>` : ""}${rankNameButton(row)}${lookExtras(row.look)}<p class="podium-xp">${Number(row.xp) || 0} XP</p>`;
     top.append(card);
   }
   bindFaceImages(top);
@@ -935,7 +947,7 @@ function paintBoard() {
     const item = document.createElement("li");
     item.className = row.you ? "rank-row you" : "rank-row";
     if (row.id) item.dataset.player = row.id;
-    item.innerHTML = `<span class="rank-num">${Number(row.rank)}</span><span class="face">${faceMarkup(row.photo, true)}</span>${rankNameButton(row)}${row.you ? `<em class="you-tag">Toi</em>` : ""}<span class="rank-points">${Number(row.xp) || 0} XP</span>`;
+    item.innerHTML = `<span class="rank-num">${Number(row.rank)}</span>${faceSpan(row.photo, row.look, true)}${rankNameButton(row)}${lookExtras(row.look)}${row.you ? `<em class="you-tag">Toi</em>` : ""}<span class="rank-points">${Number(row.xp) || 0} XP</span>`;
     list.append(item);
   }
   bindFaceImages(list);
@@ -1127,6 +1139,13 @@ function remember(settings) {
 }
 
 function startMatch(settings, mode) {
+  // Stylos gratuits : deux couleurs tirées au hasard parmi bleu, rouge et noir.
+  settings = { ...settings, ...basePens() };
+  const ownPen = myShopPen();
+  if (ownPen && PEN_HEX[ownPen]) {
+    const safe = BASE_PENS.filter((color) => !pensTooClose(PEN_HEX[ownPen], PEN_HEX[color]));
+    settings = { ...settings, p1Color: ownPen, p2Color: safe[Math.floor(Math.random() * safe.length)] || settings.p2Color };
+  }
   remember(settings);
   app.ignoreOnline = true;
   app.mode = mode;
@@ -1426,6 +1445,13 @@ function refreshHud() {
     if (app.mode === "online" || app.mode === "watch") photo = player.photo || (index === app.seat ? profile.photo : "");
     else if (player.kind !== "ai" && (app.mode === "local" ? player.name === profile.name : index === 0)) photo = profile.photo;
     $(`p${index}-face`).innerHTML = faceMarkup(photo);
+    const seatLook = app.mode === "online" || app.mode === "watch"
+      ? player.look
+      : (player.kind !== "ai" && index === 0 ? myLook() : null);
+    dressFace($(`p${index}-face`), seatLook);
+    // En match : le badge seulement (pas le titre, faute de place).
+    const badgeHtml = lookBadge(seatLook);
+    if (badgeHtml) $(`p${index}-name`).innerHTML = `${esc(player.name)}${badgeHtml}`;
     $(`p${index}-score`).textContent = String(game?.scores[index] ?? 0);
     $(`p${index}-pen`).textContent = COLOR_LABEL[player.color] || "";
     const dot = $(`p${index}-dot`);
@@ -1439,6 +1465,8 @@ function refreshHud() {
     $(`p${index}-turn`).hidden = !active;
   });
   syncTrace();
+  // Nouvelle partie (revanche…) : plus de bouton « Voir le résultat ».
+  if (game?.status !== "finished") $("result-reopen")?.setAttribute("hidden", "");
   if (!game) return;
   $("move-count").textContent = `${game.movesPlayed} / ${game.totalDots} points`;
   const chip = $("rule-chip");
@@ -1530,7 +1558,7 @@ function matchRuleText(game) {
 }
 
 function showReaction(emoji, seat) {
-  if (!REACTIONS.includes(emoji)) return;
+  if (!ALL_REACTIONS.has(emoji)) return;
   const layer = $("reaction-stage");
   const view = document.querySelector(".board-stage");
   const sheet = document.querySelector(".board-wrap");
@@ -1555,7 +1583,9 @@ function showReaction(emoji, seat) {
   const node = document.createElement("span");
   node.className = "sheet-react";
   node.dataset.side = String(side);
-  node.textContent = emoji;
+  // Réaction achetée : une icône SVG ; de base : l'emoji.
+  if (reactionIcon(emoji)) node.innerHTML = reactionIcon(emoji, "sheet-react-icon");
+  else node.textContent = emoji;
   node.style.fontSize = `${size}px`;
   node.style.left = `${x - layerBox.left}px`;
   node.style.top = `${y - layerBox.top}px`;
@@ -1564,7 +1594,7 @@ function showReaction(emoji, seat) {
 }
 
 function sendReaction(emoji, button) {
-  if (!REACTIONS.includes(emoji) || !app.game || app.game.status !== "playing") return;
+  if (!myReactions().includes(emoji) || !app.game || app.game.status !== "playing") return;
   const now = Date.now();
   if (now - (app.lastReactAt || 0) < 350) return;
   app.lastReactAt = now;
@@ -1725,8 +1755,16 @@ function openFeedback() {
   });
 }
 
-function showOverlay({ kicker, title, text, actions, note = false, community = false, celebrate = false }) {
+function showOverlay({ kicker, title, text, actions, note = false, community = false, celebrate = false, peek = "" }) {
   delete $("game-overlay").dataset.dismiss;
+  // Fin de match : un lien pour fermer la fenêtre et revoir la feuille (et discuter en ligne).
+  const peekBtn = $("overlay-peek");
+  if (peekBtn) {
+    peekBtn.hidden = !peek;
+    peekBtn.textContent = peek;
+  }
+  $("result-reopen")?.setAttribute("hidden", "");
+  paintOverlayCoins();
   $("overlay-kicker").textContent = kicker || "";
   $("overlay-title").textContent = title;
   $("overlay-text").textContent = text || "";
@@ -2081,6 +2119,7 @@ function recordGame() {
   pushHistory(entry);
   app.freshChallenges = CHALLENGES.filter((item) => earnedChallengeIds().has(item.id) && !before.has(item.id));
   syncGame(entry);
+  if (app.mode === "solo" && Array.isArray(app.learnSteps)) claimRobotCoins(game, entry, app.learnSteps.slice());
   if (app.mode === "solo") sendLearnSolo(game, entry);
   reportChallenges(app.freshChallenges);
   paintDefiDot();
@@ -2208,6 +2247,7 @@ function showResult() {
       title,
       text,
       celebrate,
+      peek: peekText(),
       actions: [{ label: "Voir le tournoi", primary: true, on: () => backToTourney() }],
     });
     return;
@@ -2238,8 +2278,74 @@ function showResult() {
     celebrate,
     note: true,
     community: true,
+    peek: peekText(),
     actions,
   });
+}
+
+/** « +15 pièces » dans la fenêtre de fin, pour la partie qui vient de finir. */
+function paintOverlayCoins() {
+  const line = $("overlay-coins");
+  if (!line) return;
+  const note = app.coinNote && app.coinNote.game === app.game ? app.coinNote : null;
+  line.hidden = !note;
+  if (!note) return;
+  line.classList.toggle("is-capped", !note.amount);
+  line.innerHTML = note.amount
+    ? `<img src="img/coins/icon.png" alt="">+${xpText(note.amount)} pièces${note.why ? ` · ${esc(note.why)}` : ""}`
+    : esc(note.why);
+}
+
+function noteCoins(amount, why) {
+  app.coinNote = { game: app.game, amount, why };
+  paintOverlayCoins();
+}
+
+/** Victoire contre le robot : le serveur rejoue la partie, puis donne les pièces (plafond du jour). */
+function claimRobotCoins(game, entry, steps) {
+  if (!isConnected() || !steps?.length || game.winner !== 0) return;
+  fetch("/api/coins/robot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    keepalive: true,
+    body: JSON.stringify({
+      rows: game.rows,
+      cols: game.cols,
+      starter: game.starter,
+      extraTurn: game.settings?.extraTurn !== false,
+      scoreLimit: Number(game.settings?.scoreLimit) || 0,
+      timeMode: game.settings?.timeMode || "none",
+      timeLimit: Number(game.settings?.timeLimit) || 0,
+      difficulty: entry.difficulty,
+      moves: steps.join(""),
+      reason: game.reason,
+    }),
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (!data) return;
+      if (data.amount > 0) {
+        app.coins = Number(data.balance) || app.coins + data.amount;
+        paintCoins();
+        noteCoins(data.amount, data.capped ? `plafond robot du jour atteint (${data.cap})` : "");
+      } else if (data.capped) {
+        noteCoins(0, `Plafond du jour atteint : ${data.cap} pièces contre le robot. Reviens demain !`);
+      }
+    })
+    .catch(() => {});
+}
+
+/** Le lien de la fenêtre de fin : revoir la feuille, et discuter si l'on joue contre quelqu'un en ligne. */
+function peekText() {
+  return app.mode === "online" ? "Revenir sur la feuille et discuter (icône de message)" : "Revenir sur la feuille pour voir le résultat";
+}
+
+/** Ferme la fenêtre de fin pour revoir la feuille ; « Voir le résultat » la rouvre. */
+function peekBoard() {
+  hideOverlay();
+  refreshHud();
+  const reopen = $("result-reopen");
+  if (reopen) reopen.hidden = !(app.game && app.game.status === "finished");
 }
 
 function endLocal() {
@@ -3130,9 +3236,20 @@ function ensureSocket() {
   if (!window.io) return null;
   if (app.socket) return app.socket;
   app.socket = window.io({ autoConnect: false });
+  app.socket.on("coins", (gain) => {
+    const amount = Number(gain?.amount) || 0;
+    if (amount <= 0) return;
+    app.coins = Number(gain.balance) || app.coins + amount;
+    paintCoins();
+    const overlayOpen = !$("game-overlay").hidden && app.game?.status === "finished";
+    if (overlayOpen && /ligne|nul|jusqu/i.test(String(gain.why || ""))) noteCoins(amount, "");
+    else toast(`+${xpText(amount)} pièces · ${gain.why || "Bravo !"}`);
+    loadShop();
+  });
   app.socket.on("notify", (note) => {
     receiveNote(note);
     if (note?.kind === "challenge" || note?.kind === "match") loadDefis();
+    if (note?.kind === "coins") loadShop();
   });
   app.socket.on("tourney", receiveTourney);
   app.socket.on("watch-state", onWatchState);
@@ -3162,6 +3279,7 @@ function ensureSocket() {
     presenceSent = "";
     announcePresence();
     loadBell();
+    loadShop();
     loadMyTourney();
     if (app.ignoreOnline) return;
     if (app.holdRejoin) {
@@ -3362,6 +3480,7 @@ function onOnlineState(msg) {
       name: seat.name || (index === 0 ? msg.settings.p1Name : msg.settings.p2Name) || "…",
       color: seat.color || (index === 0 ? msg.settings.p1Color : msg.settings.p2Color),
       photo: typeof seat.photo === "string" ? seat.photo : "",
+      look: seat.look || null,
       kind: "human",
       connected: seat.connected !== false,
     };
@@ -3751,7 +3870,7 @@ const MATCH_STATE = {
 
 function findCard(person, busy) {
   const state = busy ? "Joue contre le robot" : "Libre";
-  return `<button type="button" class="find-card${busy ? " is-taken" : ""}" data-token="${esc(person.token)}" data-busy="${busy ? "1" : "0"}"${busy ? " disabled" : ""}><span class="face">${faceMarkup(person.photo, true)}</span><span class="find-copy"><strong>${esc(person.name)}</strong><span class="find-state">${state}</span></span></button>`;
+  return `<button type="button" class="find-card${busy ? " is-taken" : ""}" data-token="${esc(person.token)}" data-busy="${busy ? "1" : "0"}"${busy ? " disabled" : ""}${cardStyle(person.look)}>${faceSpan(person.photo, person.look, true)}<span class="find-copy"><strong>${esc(person.name)}${lookExtras(person.look)}</strong><span class="find-state">${state}</span></span></button>`;
 }
 
 function askWatch(match, names, own = "") {
@@ -3822,6 +3941,7 @@ function onWatchState(msg) {
       name: seat.name || (index === 0 ? msg.settings?.p1Name : msg.settings?.p2Name) || "…",
       color: seat.color || (index === 0 ? msg.settings?.p1Color : msg.settings?.p2Color) || (index === 0 ? "blue" : "red"),
       photo: typeof seat.photo === "string" ? seat.photo : "",
+      look: seat.look || null,
       kind: "human",
       connected: seat.connected !== false,
     };
@@ -3888,7 +4008,7 @@ async function leaveWatch() {
 
 function findMatch(match) {
   const [a, b] = match.players;
-  const player = (person) => `<span class="find-player"><span class="face">${faceMarkup(person.photo, true)}</span><strong title="${esc(person.name)}">${esc(person.name)}</strong></span>`;
+  const player = (person) => `<span class="find-player">${faceSpan(person.photo, person.look, true)}<strong title="${esc(person.name)}">${esc(person.name)}</strong></span>`;
   const state = MATCH_STATE[match.state] || MATCH_STATE.playing;
   const round = { quarter: "Quart de finale", semi: "Demi-finale", final: "Finale" }[match.tournament] || "";
   const score = Array.isArray(match.scores)
@@ -4151,6 +4271,7 @@ const ADMIN_PANELS = {
   tourneys: "Compétitions",
   messages: "Messages",
   robot: "Robot (IA)",
+  shop: "Boutique",
 };
 const ROBOT_LEVELS = [
   ["easy", "Facile"],
@@ -4173,7 +4294,108 @@ function openAdminPanel(name) {
   });
   $("admin-title").textContent = ADMIN_PANELS[adminPanel] || "Admin";
   window.scrollTo(0, 0);
+  if (adminPanel === "shop") loadAdminShop();
   requestAnimationFrame(() => fitAdminPlayers());
+}
+
+/* ---------- Admin : boutique ---------- */
+
+function weekLabel(week) {
+  const [y, m, d] = week.split("-").map(Number);
+  return new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/** Liste de tous les objets, rangés par rayon, pour choisir une case de la vitrine. */
+function itemOptions(selected) {
+  return SHOP_KINDS.map(([kind, label]) => `<optgroup label="${esc(label)}">${SHOP_ITEMS.filter((item) => item.kind === kind).map((item) => `<option value="${esc(item.id)}"${item.id === selected ? " selected" : ""}>${esc(item.name)} · ${xpText(basePrice(item))}</option>`).join("")}</optgroup>`).join("");
+}
+
+async function loadAdminShop() {
+  const box = $("admin-shop-weeks");
+  if (!box) return;
+  box.innerHTML = `<p class="admin-help">Chargement…</p>`;
+  const data = await sendJson("/api/admin/shop", "GET").catch(() => null);
+  if (!data) {
+    box.innerHTML = `<p class="admin-help">La boutique n’a pas pu se charger.</p>`;
+    return;
+  }
+  const st = data.stats || {};
+  $("admin-shop-stats").innerHTML = [
+    [st.circulating, "Pièces chez les joueurs"],
+    [st.gained, "Pièces gagnées"],
+    [st.spent, "Pièces dépensées"],
+    [st.sold, "Objets vendus"],
+    [st.buyers, "Acheteurs"],
+    [st.gifted, "Pièces offertes"],
+  ].map(([value, label]) => `<p><strong>${xpText(value)}</strong><span>${label}</span></p>`).join("");
+  $("admin-rules-list").innerHTML = (data.ruleMeta || []).map((rule) => `<label><span>${esc(rule.label)}</span><input type="number" min="0" max="10000" inputmode="numeric" data-rule="${esc(rule.key)}" value="${Number(data.rules?.[rule.key]) || 0}"></label>`).join("");
+  $("admin-shop-top").innerHTML = (st.top || []).length
+    ? st.top.map((row) => `<p><span>${esc(shopItem(row.item_id)?.name || row.item_id)}</span><strong>${row.n}</strong></p>`).join("")
+    : `<p class="empty">Rien de vendu pour l’instant.</p>`;
+  box.innerHTML = data.weeks.map((w, index) => `<section class="shop-week" data-week="${esc(w.week)}">
+    <h3>${index === 0 ? "Cette semaine" : "Semaine prochaine"} · à partir du ${esc(weekLabel(w.week))}${w.special ? ` · ${esc(w.special.label)}` : ""}</h3>
+    <p class="shop-week-state">${w.manual ? "Vitrine choisie par toi." : "Vitrine automatique (promo, pack RDC, nouveauté, petit prix)."}</p>
+    ${w.offers.map((offer, slot) => `<div class="shop-week-row">
+      <label>Case ${slot + 1}${OFFER_SLOTS[offer.slot] && offer.slot !== "choix" ? ` · ${OFFER_SLOTS[offer.slot]}` : ""}<select data-slot="${slot}">${itemOptions(offer.id)}</select></label>
+      <label>Réduction %<input type="number" min="0" max="60" step="5" value="${Number(offer.discount) || 0}" data-discount="${slot}"></label>
+    </div>`).join("")}
+    <div class="shop-week-actions">
+      <button type="button" class="btn primary" data-week-save>Enregistrer cette vitrine</button>
+      ${w.manual ? `<button type="button" class="btn" data-week-auto>Revenir à l’automatique</button>` : ""}
+    </div>
+  </section>`).join("");
+}
+
+async function saveAdminWeek(section, auto) {
+  const week = section.dataset.week;
+  const offers = auto ? null : [0, 1, 2, 3].map((slot) => ({
+    id: section.querySelector(`[data-slot="${slot}"]`).value,
+    discount: Number(section.querySelector(`[data-discount="${slot}"]`).value) || 0,
+  }));
+  const res = await fetch("/api/admin/shop/week", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ week, offers }) });
+  const data = await res.json().catch(() => ({}));
+  toast(res.ok ? (auto ? "Vitrine automatique remise." : "Vitrine enregistrée.") : (data.error || "La vitrine n’a pas pu être enregistrée."));
+  if (res.ok) loadAdminShop();
+}
+
+async function saveCoinRules(event) {
+  event.preventDefault();
+  const rules = {};
+  document.querySelectorAll("#admin-rules-list [data-rule]").forEach((input) => {
+    rules[input.dataset.rule] = Number(input.value);
+  });
+  const res = await fetch("/api/admin/coins/rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules }) });
+  toast(res.ok ? "Gains enregistrés." : "Les gains n’ont pas pu être enregistrés.");
+  if (res.ok) loadAdminShop();
+}
+
+async function giveCoins(event) {
+  event.preventDefault();
+  const player = $("admin-coins-player").value.trim();
+  const amount = Number($("admin-coins-amount").value);
+  const note = $("admin-coins-note").value.trim();
+  if (!player || !(amount > 0)) {
+    toast("Écris le joueur et le nombre de pièces.");
+    return;
+  }
+  askDialog({
+    kicker: "Boutique",
+    title: `Donner ${xpText(amount)} pièces ?`,
+    text: `À « ${player} ». Il sera prévenu dans sa cloche.`,
+    confirm: "Donner",
+    cancel: "Annuler",
+    onYes: async () => {
+      const res = await fetch("/api/admin/coins", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ player, amount, note }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Les pièces n’ont pas pu être données.");
+        return;
+      }
+      toast(`${xpText(amount)} pièces données à ${data.name}.`);
+      $("admin-coins-form").reset();
+      loadAdminShop();
+    },
+  });
 }
 
 function savedAdminPanel() {
@@ -5345,18 +5567,449 @@ function firstNameGroup(name) {
   return String(name || "").trim().split(/\s+/)[0] || "";
 }
 
+/** Barre du haut : l'avatar (photo ou icône) et les pièces ; le nom n'est plus affiché. */
 function paintUserChip() {
   const chip = $("user-chip");
-  const label = firstNameGroup(loadProfile().name);
+  const profile = loadProfile();
+  const label = firstNameGroup(profile.name);
   paintBell();
   if (!chip) return;
-  chip.hidden = !label;
-  const slot = $("user-chip-name");
-  if (slot) slot.textContent = label;
+  // Seulement pour une personne connectée.
+  const connected = isConnected();
+  chip.hidden = !connected;
+  chip.setAttribute("aria-label", label ? `Mon compte (${label})` : "Mon compte");
+  const face = $("user-chip-face");
+  if (face) {
+    face.innerHTML = faceMarkup(profile.photo);
+    dressFace(face, myLook());
+  }
+  paintCoins();
+  if (!connected) closeUserMenu();
+}
+
+/* ---------- Pièces ---------- */
+const COIN_PACKS = [
+  [200, "pack-200"],
+  [300, "pack-300"],
+  [500, "pack-500"],
+  [1000, "pack-1000"],
+  [1500, "pack-1500"],
+  [2000, "pack-2000"],
+  [4000, "pack-4000"],
+];
+
+/** Solde de pièces affiché (les gains arrivent à l'étape 2 : 0 pour l'instant). */
+function paintCoins() {
+  const chip = $("coins-chip");
+  if (!chip) return;
+  const balance = Number(app.coins) || 0;
+  chip.hidden = !isConnected();
+  $("coins-balance").textContent = xpText(balance);
+  chip.setAttribute("aria-label", `Mes pièces : ${xpText(balance)}. Ouvrir la boutique`);
+  if ($("shop-balance")) $("shop-balance").textContent = xpText(balance);
+}
+
+function openShop(from = "") {
+  if (document.body.dataset.screen === "screen-game") return;
+  app.shopFrom = from;
+  closeBell();
+  closeUserMenu();
+  paintCoins();
+  // Les packs se voient, l'achat viendra avec un service de paiement.
+  $("shop-packs").innerHTML = COIN_PACKS.map(([amount, img]) => `<article class="shop-pack"><img src="img/coins/${img}.png" alt="" width="50" height="50"><strong>${xpText(amount)} pièces</strong><button type="button" disabled>Bientôt disponible</button></article>`).join("");
+  $("shop-mine").hidden = true;
+  $("shop-page").classList.remove("is-mine");
+  renderShop();
+  show("screen-shop");
+  measureTopbar();
+  loadShop();
+}
+
+/** Hauteur de la barre du haut : la barre des rayons se colle juste dessous. */
+function measureTopbar() {
+  const bar = document.querySelector(".topbar");
+  if (bar) document.documentElement.style.setProperty("--topbar-h", `${Math.round(bar.getBoundingClientRect().height)}px`);
+}
+
+/* ---------- Boutique : état, rayons, achat et équipement ---------- */
+
+/** Toutes les réactions qui peuvent arriver d'un autre joueur (de base + boutique). */
+const ALL_REACTIONS = new Set([...REACTIONS, ...SHOP_ITEMS.flatMap((item) => item.reactions || [])]);
+
+/** Mes réactions : celles de base, plus celles achetées (sans doublon). */
+function myReactions() {
+  const owned = new Set(app.shop?.owned || []);
+  return [...new Set([...REACTIONS, ...SHOP_ITEMS.filter((item) => owned.has(item.id)).flatMap((item) => item.reactions || [])])];
+}
+
+/** Une réaction : emoji de base, ou icône SVG pour une réaction achetée (« r:nom »). */
+function reactionMarkup(id, cls = "icon") {
+  return reactionIcon(id, cls) || esc(id);
+}
+
+function paintReactionRail() {
+  const rail = $("reactions");
+  if (!rail) return;
+  rail.innerHTML = `<span class="reactions-label">Réactions</span>${myReactions().map((id) => `<button type="button" data-react="${esc(id)}" aria-label="Réagir">${reactionMarkup(id, "react-icon")}</button>`).join("")}`;
+}
+
+/** Mon équipement visible (seulement des objets que je possède). */
+function myLook() {
+  const owned = new Set(app.shop?.owned || []);
+  const eq = app.shop?.equipped || {};
+  const pick = (slot) => (owned.has(eq[slot]) ? eq[slot] : "");
+  return { frame: pick("frame"), badge: pick("badge"), title: pick("title"), card: pick("card") };
+}
+
+/** Ma couleur de stylo achetée et équipée, sinon rien. */
+function myShopPen() {
+  const item = shopItem(app.shop?.equipped?.pen);
+  return item?.kind === "pen" && (app.shop?.owned || []).includes(item.id) ? item.pen : "";
+}
+
+/** Classe et style du cadre d'avatar. */
+function ringAttrs(look) {
+  const frame = lookPart(look, "frame");
+  if (!frame) return { cls: "", style: "" };
+  if (frame.ring === "flag") return { cls: " has-ring ring-congo", style: "" };
+  return { cls: ` has-ring${frame.glow ? " ring-glow" : ""}`, style: ` style="--ring: ${frame.ring}"` };
+}
+
+function faceSpan(photo, look, eager = false) {
+  const { cls, style } = ringAttrs(look);
+  return `<span class="face${cls}"${style}>${faceMarkup(photo, eager)}</span>`;
+}
+
+/** Badge acheté (icône) seul : pour les cases de match, où la place manque. */
+function lookBadge(look) {
+  const badge = lookPart(look, "badge");
+  return badge ? `<span class="look-badge" title="${esc(badge.item.name)} (boutique)">${iconSvg(badge.icon, "badge-icon")}</span>` : "";
+}
+
+/** Badge et titre achetés, à côté du nom (classement, « Trouver une personne »). */
+function lookExtras(look) {
+  const title = lookPart(look, "title");
+  return `${lookBadge(look)}${title ? `<em class="look-title">${esc(title.text)}</em>` : ""}`;
+}
+
+function cardStyle(look) {
+  const card = lookPart(look, "card");
+  return card?.bg ? ` style="background: ${card.bg}"` : "";
+}
+
+/** Applique le cadre sur une case visage déjà en place (barre du haut, cases des joueurs). */
+function dressFace(node, look) {
+  if (!node) return;
+  node.classList.remove("has-ring", "ring-glow", "ring-congo");
+  node.style.removeProperty("--ring");
+  const frame = lookPart(look, "frame");
+  if (!frame) return;
+  node.classList.add("has-ring");
+  if (frame.ring === "flag") node.classList.add("ring-congo");
+  else {
+    node.style.setProperty("--ring", frame.ring);
+    if (frame.glow) node.classList.add("ring-glow");
+  }
+}
+
+async function loadShop() {
+  if (!isConnected()) {
+    app.shop = null;
+    app.coins = 0;
+    paintCoins();
+    return;
+  }
+  const data = await sendJson("/api/shop", "GET").catch(() => null);
+  if (!data) return;
+  app.shop = data;
+  app.coins = Number(data.balance) || 0;
+  paintCoins();
+  if (data.daily?.amount) {
+    toast(data.daily.bonus
+      ? `+${xpText(data.daily.amount)} pièces : ${data.daily.streak} jours de connexion de suite !`
+      : `+${xpText(data.daily.amount)} pièces : connexion du jour (série de ${data.daily.streak} jour${data.daily.streak > 1 ? "s" : ""}).`);
+  }
+  if (!$("shop-mine").hidden) renderMine();
+  dressFace($("user-chip-face"), myLook());
+  paintReactionRail();
+  if (!$("screen-shop").hidden) renderShop();
+}
+
+const COIN_REASONS = {
+  robot: "Victoire contre le robot",
+  victoire: "Victoire en ligne",
+  "en ligne": "Partie en ligne",
+  tournoi: "Tournoi",
+  defi: "Défi",
+  succes: "Succès",
+  connexion: "Connexion",
+  cadeau: "Cadeau",
+  achat: "Achat",
+};
+
+/** Historique des pièces : la route existe, l'endroit où l'afficher reste à choisir. */
+async function loadCoinHistory() {
+  const box = $("shop-history-list");
+  if (!box || !isConnected()) return;
+  const data = await sendJson("/api/coins/history", "GET").catch(() => null);
+  const list = data?.history || [];
+  box.innerHTML = list.length
+    ? list.map((row) => {
+      const item = row.reason === "achat" ? shopItem(String(row.ref).replace(/^achat:/, "")) : null;
+      const label = item ? `Achat : ${item.name}` : COIN_REASONS[row.reason] || row.reason;
+      const when = new Date(row.at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      return `<p class="coin-row"><span>${esc(label)}<small>${esc(when)}</small></span><b class="${row.amount < 0 ? "is-minus" : ""}">${row.amount > 0 ? "+" : ""}${xpText(row.amount)}</b></p>`;
+    }).join("")
+    : `<p class="coin-row"><span>Pas encore de pièces. Gagne une partie pour commencer !</span></p>`;
+}
+
+let shopKind = "frame";
+
+function itemPreview(item) {
+  const photo = loadProfile().photo;
+  if (item.kind === "pen") return `<svg class="shop-pen" viewBox="0 0 60 24" aria-hidden="true"><path d="M4 16c10-10 18 6 28-2s16-6 24-4" fill="none" stroke="${SHOP_PENS[item.pen]}" stroke-width="4" stroke-linecap="round"/></svg>`;
+  if (item.kind === "frame") return faceSpan(photo, { frame: item.id });
+  if (item.kind === "badge") return iconSvg(item.icon, "shop-icon");
+  if (item.kind === "title") return `<em class="look-title">${esc(item.name)}</em>`;
+  if (item.kind === "card") return `<span class="shop-card-bg"${cardStyle({ card: item.id })}></span>`;
+  if (item.kind === "pack") {
+    return `<span class="shop-pack-preview"><span class="shop-card-bg small"${cardStyle({ card: item.id })}>${faceSpan(photo, { frame: item.id })}${iconSvg(item.badge, "badge-icon")}</span></span>`;
+  }
+  return `<span class="shop-reacts big">${(item.reactions || []).map((id) => reactionIcon(id, "shop-icon")).join("")}</span>`;
+}
+
+/** Ce que contient un pack, en clair. */
+function packContents(item) {
+  if (item.kind !== "pack") return "";
+  return `<span class="shop-contents">Cadre · badge · carte de joueur</span>`;
+}
+
+/** Le bouton d'un objet : acheter, équiper / retirer, ou déjà dans tes réactions. */
+function itemAction(item) {
+  const shop = app.shop;
+  if (!shop) return `<button type="button" class="btn slim" disabled>Connecte-toi</button>`;
+  const owned = shop.owned.includes(item.id);
+  const eq = shop.equipped || {};
+  if (owned) {
+    const slots = itemSlots(item);
+    if (!slots.length) return `<span class="shop-owned">Dans tes réactions</span>`;
+    const on = slots.every((slot) => eq[slot] === item.id);
+    return `<button type="button" class="btn slim${on ? "" : " primary"}" data-equip="${esc(item.id)}" data-on="${on ? "1" : "0"}">${on ? "Retirer" : "Équiper"}</button>`;
+  }
+  return `<button type="button" class="btn slim primary" data-buy="${esc(item.id)}">Acheter</button>`;
+}
+
+function itemCard(item, offer = null) {
+  const price = Number(app.shop?.prices?.[item.id]) || basePrice(item);
+  const base = basePrice(item);
+  const owned = (app.shop?.owned || []).includes(item.id);
+  const priceText = owned
+    ? `<span class="shop-owned">✓ À toi</span>`
+    : `<span class="shop-price"><img src="img/coins/icon.png" alt="" width="16" height="16">${xpText(price)}${price < base ? ` <s>${xpText(base)}</s>` : ""}</span>`;
+  return `<article class="shop-item rarity-${item.rarity}${owned ? " is-owned" : ""}${item.kind === "pack" ? " is-pack" : ""}${offer ? " has-slot" : ""}">
+    ${offer && OFFER_SLOTS[offer.slot] ? `<span class="shop-slot">${OFFER_SLOTS[offer.slot]}</span>` : ""}
+    ${offer?.discount ? `<b class="shop-deal">-${offer.discount} %</b>` : ""}
+    <div class="shop-preview">${itemPreview(item)}</div>
+    <strong>${esc(item.name)}</strong>
+    ${packContents(item)}
+    <span class="shop-rarity">${RARITY[item.rarity].label}</span>
+    ${priceText}
+    ${itemAction(item)}
+  </article>`;
+}
+
+/**
+ * Après un changement de contenu (vitrine chargée, rayon changé), certains navigateurs mobiles gardent
+ * l'ancienne place de la barre des rayons jusqu'au prochain défilement : on la fait recalculer.
+ */
+function settleAisleBar() {
+  const bar = document.querySelector(".shop-aisle-bar");
+  if (!bar) return;
+  requestAnimationFrame(() => {
+    bar.style.position = "relative";
+    void bar.offsetHeight;
+    bar.style.position = "";
+  });
+}
+
+function renderShop() {
+  settleAisleBar();
+  paintCoins();
+  const offers = app.shop?.offers || [];
+  $("shop-offers").innerHTML = offers.map((offer) => {
+    const item = shopItem(offer.id);
+    return item ? itemCard(item, offer) : "";
+  }).join("");
+  $("shop-offers-block").hidden = !offers.length;
+  const special = app.shop?.special;
+  $("shop-special").hidden = !special;
+  $("shop-special").textContent = special?.label || "";
+  $("shop-renew").textContent = app.shop?.renewMs ? `Nouvelle vitrine dans ${renewText(app.shop.renewMs)}.` : "";
+  document.querySelectorAll("[data-shop-kind]").forEach((tile) => {
+    tile.setAttribute("aria-pressed", String(tile.dataset.shopKind === shopKind));
+  });
+  const shelf = SHOP_ITEMS.filter((item) => item.kind === shopKind);
+  const box = $("shop-items");
+  const changed = box.dataset.kind !== shopKind;
+  box.innerHTML = shelf.map((item) => itemCard(item)).join("");
+  // Sur téléphone, le rayon défile de côté : 1 ligne pour 3 objets, 2 lignes, 3 s'il y en a beaucoup.
+  box.style.setProperty("--rows", shelf.length > 8 ? 3 : shelf.length > 3 ? 2 : 1);
+  box.dataset.kind = shopKind;
+  if (changed) box.scrollLeft = 0;
+  $("shop-login").hidden = Boolean(app.shop);
+  $("shop-mine-open").hidden = !app.shop;
+}
+
+function buyItem(id) {
+  const item = shopItem(id);
+  if (!item || !app.shop) return;
+  const price = Number(app.shop.prices?.[id]) || basePrice(item);
+  if ((Number(app.shop.balance) || 0) < price) {
+    askDialog({
+      kicker: "Boutique",
+      title: "Pas assez de pièces",
+      text: `« ${item.name} » coûte ${xpText(price)} pièces. Joue et gagne des parties pour en avoir plus !`,
+      confirm: "D’accord",
+    });
+    return;
+  }
+  askDialog({
+    kicker: "Boutique",
+    title: `Acheter « ${item.name} » ?`,
+    text: `Pour ${xpText(price)} pièces. Il te restera ${xpText((Number(app.shop.balance) || 0) - price)} pièces.`,
+    confirm: "Acheter",
+    cancel: "Annuler",
+    onYes: async () => {
+      const res = await fetch("/api/shop/buy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item: id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "L’achat n’a pas pu se faire.");
+        await loadShop();
+        return;
+      }
+      app.shop = data;
+      app.coins = Number(data.balance) || 0;
+      toast(`« ${item.name} » est à toi !`);
+      paintReactionRail();
+      renderShop();
+    },
+  });
+}
+
+async function equipItem(id, on) {
+  const item = shopItem(id);
+  if (!item) return;
+  let data = null;
+  for (const slot of itemSlots(item)) {
+    const res = await fetch("/api/shop/equip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, item: on ? null : id }) });
+    data = await res.json().catch(() => null);
+    if (!res.ok) {
+      toast(data?.error || "Impossible d’équiper cet objet.");
+      return;
+    }
+  }
+  app.shop = data;
+  dressFace($("user-chip-face"), myLook());
+  renderShop();
+}
+
+/* ---------- Mes achats : voir ses objets, choisir ceux qu'on porte ---------- */
+
+const MINE_SLOTS = [
+  ["frame", "Cadre d’avatar"],
+  ["pen", "Couleur de stylo"],
+  ["badge", "Badge"],
+  ["card", "Carte de joueur"],
+];
+
+/** Le petit dessin d'un objet pour une sorte donnée (un pack se montre par le morceau concerné). */
+function minePreview(item, slot, photo) {
+  if (slot === "frame") return faceSpan(photo, { frame: item.id });
+  if (slot === "pen") return `<svg class="shop-pen" viewBox="0 0 60 24" aria-hidden="true"><path d="M4 16c10-10 18 6 28-2s16-6 24-4" fill="none" stroke="${SHOP_PENS[item.pen]}" stroke-width="4" stroke-linecap="round"/></svg>`;
+  if (slot === "badge") return iconSvg(item.kind === "pack" ? item.badge : item.icon, "shop-icon");
+  return `<span class="shop-card-bg"${cardStyle({ card: item.id })}></span>`;
+}
+
+function renderMine() {
+  const shop = app.shop;
+  if (!shop) return;
+  const owned = new Set(shop.owned || []);
+  const eq = shop.equipped || {};
+  const profile = loadProfile();
+  const look = myLook();
+  const pen = myShopPen();
+  $("mine-preview").style.background = lookPart(look, "card")?.bg || "";
+  $("mine-preview").innerHTML = `${faceSpan(profile.photo, look)}<span class="mine-preview-text"><strong>${esc(profile.name || "Moi")}${lookBadge(look)}</strong>${pen
+    ? `<svg class="shop-pen" viewBox="0 0 60 24" aria-hidden="true"><path d="M4 16c10-10 18 6 28-2s16-6 24-4" fill="none" stroke="${SHOP_PENS[pen]}" stroke-width="4" stroke-linecap="round"/></svg>`
+    : "<small>Stylo de base : bleu, rouge ou noir au hasard</small>"}</span>`;
+  $("mine-slots").innerHTML = MINE_SLOTS.map(([slot, label]) => {
+    const items = SHOP_ITEMS.filter((item) => owned.has(item.id) && itemSlots(item).includes(slot));
+    const kind = slot === "card" ? "card" : slot;
+    if (!items.length) {
+      return `<section class="mine-slot"><h2>${label}</h2><p class="mine-empty">Rien acheté ici. <button type="button" data-mine-kind="${kind}">Voir le rayon</button></p></section>`;
+    }
+    const current = eq[slot] && owned.has(eq[slot]) ? eq[slot] : "";
+    const none = `<button type="button" data-mine-slot="${slot}" data-mine-item="" aria-pressed="${current ? "false" : "true"}"><span class="mine-none">—</span>Aucun</button>`;
+    return `<section class="mine-slot"><h2>${label}</h2><div class="mine-row">${none}${items.map((item) => `<button type="button" data-mine-slot="${slot}" data-mine-item="${esc(item.id)}" aria-pressed="${item.id === current ? "true" : "false"}">${minePreview(item, slot, profile.photo)}${esc(item.name)}</button>`).join("")}</div></section>`;
+  }).join("");
+}
+
+function openMine() {
+  if (!app.shop) return;
+  renderMine();
+  $("shop-mine").hidden = false;
+  $("shop-page").classList.add("is-mine");
+  window.scrollTo(0, 0);
+}
+
+function closeMine() {
+  $("shop-mine").hidden = true;
+  $("shop-page").classList.remove("is-mine");
+  window.scrollTo(0, 0);
+}
+
+/** Porter un objet dans une sorte (ou rien) : le serveur vérifie qu'il est bien à toi. */
+async function wearItem(slot, id) {
+  if ((app.shop?.equipped?.[slot] || null) === id) return;
+  const res = await fetch("/api/shop/equip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, item: id }) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    toast(data?.error || "Impossible de changer cet objet.");
+    return;
+  }
+  app.shop = data;
+  dressFace($("user-chip-face"), myLook());
+  renderMine();
+  renderShop();
+}
+
+function toggleUserMenu() {
+  if (document.body.dataset.screen === "screen-game") return;
+  const menu = $("user-menu");
+  const open = menu.hidden;
+  closeBell();
+  if (open) paintUserMenu();
+  menu.hidden = !open;
+  $("user-chip").setAttribute("aria-expanded", String(open));
+  if (open) menu.querySelector("button:not([hidden])")?.focus();
+}
+
+/** Le menu de l'avatar : le compte connecté, et ce qu'on peut faire (selon qu'on est connecté ou non). */
+function paintUserMenu() {
+  const name = loadProfile().name || "";
+  $("user-menu-who").textContent = name;
+  $("user-menu-who").hidden = !name;
+}
+
+function closeUserMenu() {
+  const menu = $("user-menu");
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  $("user-chip")?.setAttribute("aria-expanded", "false");
 }
 
 const bell = { items: [], unread: 0 };
-const NOTE_ICON = { welcome: "👋", challenge: "🏅", invite: "✉️", streak: "🔥", message: "💬", tournament: "🏆", match: "🎯", robot: "🤖" };
+const NOTE_ICON = { coins: "🪙", welcome: "👋", challenge: "🏅", invite: "✉️", streak: "🔥", message: "💬", tournament: "🏆", match: "🎯", robot: "🤖" };
 
 function paintBell() {
   const button = $("bell");
@@ -5449,6 +6102,10 @@ function closeBell() {
 
 function followNote(link) {
   closeBell();
+  if (link === "shop") {
+    openShop();
+    return;
+  }
   if (link === "admin-robot") {
     try { sessionStorage.setItem("egmon-admin-panel", "robot"); } catch { /* ignore */ }
     show("screen-admin");
@@ -5962,6 +6619,7 @@ function finishAuth(profile) {
   refreshSocketIdentity();
   announcePresence();
   loadBell();
+  loadShop();
   refreshPushSubscription();
   window.setTimeout(maybeAskPush, 1200);
   pullProfile();
@@ -6202,7 +6860,7 @@ async function beginPlay() {
 function bind() {
   const rail = $("reactions");
   if (rail) {
-    rail.innerHTML = `<span class="reactions-label">Réactions</span>${REACTIONS.map((emoji) => `<button type="button" data-react="${emoji}" aria-label="Réagir">${emoji}</button>`).join("")}`;
+    paintReactionRail();
     rail.addEventListener("click", (event) => {
       const button = event.target.closest("[data-react]");
       if (button) sendReaction(button.dataset.react, button);
@@ -6810,13 +7468,94 @@ function bind() {
     else if (state === "off") await enablePush();
     paintPushToggle();
   });
-  $("user-chip").addEventListener("click", () => {
-    if (document.body.dataset.screen === "screen-game") return;
-    closeBell();
+  $("user-chip").addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleUserMenu();
+  });
+  $("user-menu-profile").addEventListener("click", () => {
+    closeUserMenu();
     openProfile();
+  });
+  $("user-menu-logout").addEventListener("click", () => {
+    closeUserMenu();
+    logout();
+  });
+  $("coins-chip").addEventListener("click", () => openShop());
+  // La barre des rayons se colle sous la barre du haut : on suit sa hauteur (police chargée, rotation, encoche…).
+  if ("ResizeObserver" in window) new ResizeObserver(measureTopbar).observe(document.querySelector(".topbar"), { box: "border-box" });
+  window.addEventListener("resize", measureTopbar);
+  document.fonts?.ready.then(() => {
+    measureTopbar();
+    settleAisleBar();
+  });
+  measureTopbar();
+  $("shop-mine-open").addEventListener("click", openMine);
+  $("shop-mine-back").addEventListener("click", closeMine);
+  $("shop-mine").addEventListener("click", (event) => {
+    const pick = event.target.closest("[data-mine-slot]");
+    if (pick) {
+      wearItem(pick.dataset.mineSlot, pick.dataset.mineItem || null);
+      return;
+    }
+    const go = event.target.closest("[data-mine-kind]");
+    if (go) {
+      closeMine();
+      shopKind = go.dataset.mineKind;
+      renderShop();
+      document.querySelector(".shop-aisle")?.scrollIntoView();
+    }
+  });
+  $("admin-rules-form").addEventListener("submit", saveCoinRules);
+  $("admin-shop-weeks").addEventListener("click", (event) => {
+    const section = event.target.closest("[data-week]");
+    if (!section) return;
+    if (event.target.closest("[data-week-save]")) saveAdminWeek(section, false);
+    if (event.target.closest("[data-week-auto]")) saveAdminWeek(section, true);
+  });
+  $("admin-coins-form").addEventListener("submit", giveCoins);
+  $("screen-shop").addEventListener("click", (event) => {
+    const tile = event.target.closest("[data-shop-kind]");
+    if (tile) {
+      shopKind = tile.dataset.shopKind;
+      renderShop();
+      // Barre des rayons fixée : on revient au premier objet du nouveau rayon.
+      const aisle = document.querySelector(".shop-aisle");
+      const top = aisle.getBoundingClientRect().top + window.scrollY - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar-h")) || 56);
+      if (window.scrollY > top) window.scrollTo(0, top);
+      return;
+    }
+    const buy = event.target.closest("[data-buy]");
+    if (buy) {
+      buyItem(buy.dataset.buy);
+      return;
+    }
+    const equip = event.target.closest("[data-equip]");
+    if (equip) equipItem(equip.dataset.equip, equip.dataset.on === "1");
+  });
+  $("go-shop").addEventListener("click", () => openShop("hub"));
+  // Retour : vers le menu si on venait du menu, sinon vers l'accueil.
+  $("shop-back").addEventListener("click", () => {
+    if (app.shopFrom === "hub") {
+      show("screen-modes");
+      openHub("");
+    } else {
+      goHome();
+    }
+  });
+  // Toucher ailleurs ou Échap ferme le menu de l'avatar.
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".user-wrap")) closeUserMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeUserMenu();
   });
   $("bell-close").addEventListener("click", closeBell);
   $("bell-x").addEventListener("click", closeBell);
+  $("overlay-peek").addEventListener("click", peekBoard);
+  $("result-reopen").addEventListener("click", () => {
+    $("result-reopen").hidden = true;
+    showResult();
+  });
   $("watchers-btn").addEventListener("click", openWatchers);
   $("watchers-close").addEventListener("click", () => { $("watchers-dialog").hidden = true; });
   $("bell-read").addEventListener("click", () => {

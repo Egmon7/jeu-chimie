@@ -10,7 +10,7 @@ https://jeu-chimie.prosperegmon.pro
 
 | Rôle | Outils |
 | --- | --- |
-| Page | HTML, CSS |
+| Page | HTML, CSS  |
 | Jeu | JavaScript, Canvas |
 | Serveur | Node.js, Express, Socket.IO |
 | Données | PostgreSQL |

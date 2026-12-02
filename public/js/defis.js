@@ -42,37 +42,37 @@ function bestWinRun(games) {
 }
 
 export const DAILY = [
-  { id: "j_finir2", anti: true, name: "Finir ce qu’on commence", text: "Finir 2 parties sans abandonner.", goal: 2, xp: 30, measure: count(finished) },
-  { id: "j_finir3", anti: true, name: "Sans lâcher", text: "Finir 3 parties sans abandonner.", goal: 3, xp: 40, measure: count(finished) },
-  { id: "j_finir_dur", anti: true, name: "Tenir tête", text: "Finir une partie contre Difficile ou plus, sans abandonner.", goal: 1, xp: 35, measure: count((g) => solo(g) && atLeast(g, "hard") && finished(g)) },
-  { id: "j_jouer3", name: "Échauffement", text: "Jouer 3 parties.", goal: 3, xp: 20, measure: count(() => true) },
-  { id: "j_gagner1", name: "Victoire du jour", text: "Gagner 1 partie.", goal: 1, xp: 20, measure: count(won) },
-  { id: "j_moyen2", name: "Montée en niveau", text: "Gagner 2 parties contre Moyen ou plus.", goal: 2, xp: 35, measure: count((g) => solo(g) && won(g) && atLeast(g, "medium")) },
-  { id: "j_maisons15", name: "Bâtisseur", text: "Fermer 15 maisons au total.", goal: 15, xp: 25, measure: sum(mine) },
-  { id: "j_maisons30", name: "Grand bâtisseur", text: "Fermer 30 maisons au total.", goal: 30, xp: 35, measure: sum(mine) },
-  { id: "j_ligne1", name: "En ligne", text: "Gagner 1 partie en ligne.", goal: 1, xp: 40, measure: count((g) => online(g) && won(g)) },
-  { id: "j_ligne2", name: "Rencontres", text: "Jouer 2 parties en ligne.", goal: 2, xp: 30, measure: count(online) },
-  { id: "j_dur1", name: "Défi relevé", text: "Gagner 1 partie contre Difficile ou plus.", goal: 1, xp: 40, measure: count((g) => solo(g) && won(g) && atLeast(g, "hard")) },
-  { id: "j_cinq", name: "Belle récolte", text: "Gagner en fermant au moins 5 maisons.", goal: 1, xp: 30, measure: count((g) => won(g) && mine(g) >= 5) },
-  { id: "j_rapide", name: "Vite fait", text: "Gagner une partie en moins de 10 minutes.", goal: 1, xp: 30, measure: count((g) => won(g) && g.durationMs >= 1000 && g.durationMs <= 10 * 60 * 1000) },
-  { id: "j_remontee", name: "Retour", text: "Gagner contre le robot après avoir été mené.", goal: 1, xp: 40, measure: count((g) => solo(g) && won(g) && g.behind === true) },
+  { id: "j_finir2", anti: true, name: "Finir ce qu’on commence", text: "Finir 2 parties sans abandonner.", goal: 2, xp: 30, coins: 10, measure: count(finished) },
+  { id: "j_finir3", anti: true, name: "Sans lâcher", text: "Finir 3 parties sans abandonner.", goal: 3, xp: 40, coins: 12, measure: count(finished) },
+  { id: "j_finir_dur", anti: true, name: "Tenir tête", text: "Finir une partie contre Difficile ou plus, sans abandonner.", goal: 1, xp: 35, coins: 12, measure: count((g) => solo(g) && atLeast(g, "hard") && finished(g)) },
+  { id: "j_jouer3", name: "Échauffement", text: "Jouer 3 parties.", goal: 3, xp: 20, coins: 5, measure: count(() => true) },
+  { id: "j_gagner1", name: "Victoire du jour", text: "Gagner 1 partie.", goal: 1, xp: 20, coins: 8, measure: count(won) },
+  { id: "j_moyen2", name: "Montée en niveau", text: "Gagner 2 parties contre Moyen ou plus.", goal: 2, xp: 35, coins: 12, measure: count((g) => solo(g) && won(g) && atLeast(g, "medium")) },
+  { id: "j_maisons15", name: "Bâtisseur", text: "Fermer 15 maisons au total.", goal: 15, xp: 25, coins: 8, measure: sum(mine) },
+  { id: "j_maisons30", name: "Grand bâtisseur", text: "Fermer 30 maisons au total.", goal: 30, xp: 35, coins: 12, measure: sum(mine) },
+  { id: "j_ligne1", name: "En ligne", text: "Gagner 1 partie en ligne.", goal: 1, xp: 40, coins: 15, measure: count((g) => online(g) && won(g)) },
+  { id: "j_ligne2", name: "Rencontres", text: "Jouer 2 parties en ligne.", goal: 2, xp: 30, coins: 10, measure: count(online) },
+  { id: "j_dur1", name: "Défi relevé", text: "Gagner 1 partie contre Difficile ou plus.", goal: 1, xp: 40, coins: 15, measure: count((g) => solo(g) && won(g) && atLeast(g, "hard")) },
+  { id: "j_cinq", name: "Belle récolte", text: "Gagner en fermant au moins 5 maisons.", goal: 1, xp: 30, coins: 10, measure: count((g) => won(g) && mine(g) >= 5) },
+  { id: "j_rapide", name: "Vite fait", text: "Gagner une partie en moins de 10 minutes.", goal: 1, xp: 30, coins: 10, measure: count((g) => won(g) && g.durationMs >= 1000 && g.durationMs <= 10 * 60 * 1000) },
+  { id: "j_remontee", name: "Retour", text: "Gagner contre le robot après avoir été mené.", goal: 1, xp: 40, coins: 15, measure: count((g) => solo(g) && won(g) && g.behind === true) },
 ];
 
 export const WEEKLY = [
-  { id: "s_finir10", anti: true, name: "Jusqu’au bout de la semaine", text: "Finir 10 parties sans abandonner.", goal: 10, xp: 90, measure: count(finished) },
-  { id: "s_ligne_finir5", anti: true, name: "Fair-play", text: "Finir 5 parties en ligne sans abandonner.", goal: 5, xp: 100, measure: count((g) => online(g) && finished(g)) },
-  { id: "s_gagner10", name: "Dix victoires", text: "Gagner 10 parties.", goal: 10, xp: 100, measure: count(won) },
-  { id: "s_jours4", name: "Fidèle", text: "Jouer 4 jours différents dans la semaine.", goal: 4, xp: 80, measure: (games) => new Set(games.map((g) => parisDay(g.at))).size },
-  { id: "s_ligne5", name: "Joueur en ligne", text: "Gagner 5 parties en ligne.", goal: 5, xp: 120, measure: count((g) => online(g) && won(g)) },
-  { id: "s_maisons100", name: "Cent maisons", text: "Fermer 100 maisons.", goal: 100, xp: 90, measure: sum(mine) },
-  { id: "s_expert", name: "Battre l’Expert", text: "Gagner une partie contre l’Expert.", goal: 1, xp: 120, measure: count((g) => solo(g) && won(g) && g.difficulty === "expert") },
-  { id: "s_serie3", name: "Trois d’affilée", text: "Gagner 3 parties d’affilée.", goal: 3, xp: 100, measure: bestWinRun },
-  { id: "s_jouer20", name: "Marathon", text: "Jouer 20 parties.", goal: 20, xp: 80, measure: count(() => true) },
-  { id: "s_blanche", name: "Sans rien laisser", text: "Gagner sans laisser une maison à l’autre.", goal: 1, xp: 100, measure: count((g) => won(g) && mine(g) > 0 && theirs(g) === 0) },
-  { id: "s_mieux_classe", name: "Plus fort que soi", text: "Battre en ligne un joueur mieux classé que toi.", goal: 1, xp: 120, measure: count((g) => online(g) && won(g) && g.opponentHigher === true) },
-  { id: "s_adversaires5", name: "Tour du monde", text: "Affronter 5 adversaires différents en ligne.", goal: 5, xp: 100, measure: (games) => new Set(games.filter((g) => online(g) && g.opponentId).map((g) => g.opponentId)).size },
-  { id: "s_tournoi", name: "Esprit de tournoi", text: "Jouer un match de tournoi.", goal: 1, xp: 80, measure: count((g) => online(g) && g.tourney === true) },
-  { id: "s_tresdur3", name: "Sans peur", text: "Gagner 3 parties contre l’Expert.", goal: 3, xp: 110, measure: count((g) => solo(g) && won(g) && atLeast(g, "veryhard")) },
+  { id: "s_finir10", anti: true, name: "Jusqu’au bout de la semaine", text: "Finir 10 parties sans abandonner.", goal: 10, xp: 90, coins: 25, measure: count(finished) },
+  { id: "s_ligne_finir5", anti: true, name: "Fair-play", text: "Finir 5 parties en ligne sans abandonner.", goal: 5, xp: 100, coins: 30, measure: count((g) => online(g) && finished(g)) },
+  { id: "s_gagner10", name: "Dix victoires", text: "Gagner 10 parties.", goal: 10, xp: 100, coins: 30, measure: count(won) },
+  { id: "s_jours4", name: "Fidèle", text: "Jouer 4 jours différents dans la semaine.", goal: 4, xp: 80, coins: 25, measure: (games) => new Set(games.map((g) => parisDay(g.at))).size },
+  { id: "s_ligne5", name: "Joueur en ligne", text: "Gagner 5 parties en ligne.", goal: 5, xp: 120, coins: 37, measure: count((g) => online(g) && won(g)) },
+  { id: "s_maisons100", name: "Cent maisons", text: "Fermer 100 maisons.", goal: 100, xp: 90, coins: 28, measure: sum(mine) },
+  { id: "s_expert", name: "Battre l’Expert", text: "Gagner une partie contre l’Expert.", goal: 1, xp: 120, coins: 37, measure: count((g) => solo(g) && won(g) && g.difficulty === "expert") },
+  { id: "s_serie3", name: "Trois d’affilée", text: "Gagner 3 parties d’affilée.", goal: 3, xp: 100, coins: 30, measure: bestWinRun },
+  { id: "s_jouer20", name: "Marathon", text: "Jouer 20 parties.", goal: 20, xp: 80, coins: 25, measure: count(() => true) },
+  { id: "s_blanche", name: "Sans rien laisser", text: "Gagner sans laisser une maison à l’autre.", goal: 1, xp: 100, coins: 30, measure: count((g) => won(g) && mine(g) > 0 && theirs(g) === 0) },
+  { id: "s_mieux_classe", name: "Plus fort que soi", text: "Battre en ligne un joueur mieux classé que toi.", goal: 1, xp: 120, coins: 37, measure: count((g) => online(g) && won(g) && g.opponentHigher === true) },
+  { id: "s_adversaires5", name: "Tour du monde", text: "Affronter 5 adversaires différents en ligne.", goal: 5, xp: 100, coins: 30, measure: (games) => new Set(games.filter((g) => online(g) && g.opponentId).map((g) => g.opponentId)).size },
+  { id: "s_tournoi", name: "Esprit de tournoi", text: "Jouer un match de tournoi.", goal: 1, xp: 80, coins: 25, measure: count((g) => online(g) && g.tourney === true) },
+  { id: "s_tresdur3", name: "Sans peur", text: "Gagner 3 parties contre l’Expert.", goal: 3, xp: 110, coins: 35, measure: count((g) => solo(g) && won(g) && atLeast(g, "veryhard")) },
 ];
 
 export const DEFI_COUNT = 3;
@@ -170,7 +170,7 @@ export function defisNow(kind, games, at = Date.now()) {
     renewMs: msUntilRenew(kind, at),
     items: drawDefis(kind, period).map((item) => {
       const value = Math.min(item.goal, Math.max(0, Number(item.measure(mineNow)) || 0));
-      return { id: item.id, anti: item.anti === true, name: item.name, text: item.text, goal: item.goal, xp: item.xp, value, done: value >= item.goal };
+      return { id: item.id, anti: item.anti === true, name: item.name, text: item.text, goal: item.goal, xp: item.xp, coins: item.coins || 0, value, done: value >= item.goal };
     }),
   };
 }

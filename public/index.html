@@ -49,13 +49,6 @@
       <img class="mark" src="img/logo-jeu1.png" alt="">
       <span>Jeu - chimie</span>
     </button>
-    <button type="button" id="user-chip" class="user-chip" aria-label="Mon profil" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/>
-        <path d="M5.5 19.2c1.3-3 3.5-4.4 6.5-4.4s5.2 1.4 6.5 4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-      </svg>
-      <span id="user-chip-name"></span>
-    </button>
     <button type="button" id="bell" class="bell" aria-label="Notifications" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14l1.5-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
@@ -63,6 +56,20 @@
       </svg>
       <span id="bell-count" class="bell-count" hidden></span>
     </button>
+    <button type="button" id="coins-chip" class="coins-chip" aria-label="Mes pièces : 0. Ouvrir la boutique" hidden>
+      <img src="img/coins/icon.png" alt="" width="22" height="22">
+      <span id="coins-balance">0</span>
+    </button>
+    <div class="user-wrap">
+      <button type="button" id="user-chip" class="user-chip" aria-label="Mon compte" aria-haspopup="menu" aria-expanded="false" hidden>
+        <span class="user-face" id="user-chip-face"></span>
+      </button>
+      <div id="user-menu" class="user-menu" role="menu" hidden>
+        <p class="user-menu-who" id="user-menu-who"></p>
+        <button type="button" role="menuitem" id="user-menu-profile">Mon profil</button>
+        <button type="button" role="menuitem" id="user-menu-logout" class="is-danger">Se déconnecter</button>
+      </div>
+    </div>
   </header>
 
   <main>
@@ -119,6 +126,13 @@
               <span>Défis du jour, de la semaine et succès.</span>
             </span>
             <span class="mode-dot" data-defi-dot hidden aria-label="Défis du jour à faire"></span>
+          </button>
+          <button type="button" class="mode" id="go-shop">
+            <img class="mode-icon" src="img/hub/shop.png" alt="">
+            <span class="mode-copy">
+              <strong>Boutique</strong>
+              <span>Pièces, cadres, couleurs et badges.</span>
+            </span>
           </button>
           <button type="button" class="mode" data-open-hub="profiles">
             <img class="mode-icon" src="img/hub/icons4.png" alt="">
@@ -431,27 +445,6 @@
           <p class="win-rule" id="win-rule" aria-live="polite"></p>
         </fieldset>
 
-        <div class="split">
-          <fieldset>
-            <legend>Stylo du joueur 1</legend>
-            <div class="swatches" data-field="p1Color">
-              <button type="button" data-value="red" aria-label="Rouge" aria-pressed="false"></button>
-              <button type="button" data-value="blue" aria-label="Bleu" aria-pressed="true"></button>
-              <button type="button" data-value="black" aria-label="Noir"></button>
-              <button type="button" data-value="green" aria-label="Vert"></button>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>Stylo du joueur 2</legend>
-            <div class="swatches" data-field="p2Color">
-              <button type="button" data-value="red" aria-label="Rouge" aria-pressed="true"></button>
-              <button type="button" data-value="blue" aria-label="Bleu"></button>
-              <button type="button" data-value="black" aria-label="Noir"></button>
-              <button type="button" data-value="green" aria-label="Vert"></button>
-            </div>
-          </fieldset>
-        </div>
-
         <fieldset>
           <legend>Thème</legend>
           <div class="choices" data-field="theme">
@@ -546,6 +539,50 @@
       </div>
     </section>
 
+    <section id="screen-shop" class="screen" hidden>
+      <div class="shop" id="shop-page">
+        <div class="shop-mine" id="shop-mine" hidden>
+          <p class="eyebrow">Boutique</p>
+          <h1>Mes achats</h1>
+          <p class="shop-lead">Touche un objet pour le porter. « Aucun » remet le style de base.</p>
+          <div class="mine-preview" id="mine-preview"></div>
+          <div id="mine-slots"></div>
+          <div class="form-actions">
+            <button type="button" class="btn" id="shop-mine-back">Retour à la boutique</button>
+          </div>
+        </div>
+        <p class="eyebrow">Boutique</p>
+        <h1>Mes pièces</h1>
+        <p class="shop-balance"><img src="img/coins/icon.png" alt="" width="36" height="36"><strong id="shop-balance">0</strong><span>pièces</span></p>
+        <p class="shop-lead">Gagne des pièces en jouant : victoires, défis, tournois. Elles servent à te démarquer, jamais à gagner une partie.</p>
+        <p class="shop-login" id="shop-login" hidden>Connecte-toi pour acheter et équiper des objets.</p>
+        <button type="button" class="shop-mine-link" id="shop-mine-open" hidden>Voir mes achats</button>
+        <div id="shop-offers-block" hidden>
+          <h2>Vitrine de la semaine <span class="shop-special" id="shop-special" hidden></span></h2>
+          <p class="shop-renew" id="shop-renew"></p>
+          <div class="shop-items" id="shop-offers"></div>
+        </div>
+        <div class="shop-aisle">
+        <div class="shop-aisle-bar">
+        <h2>Rayons</h2>
+        <div class="shop-soon" role="group" aria-label="Rayons">
+          <button type="button" data-shop-kind="frame" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18c1.3-2.4 3.2-3.5 5.5-3.5s4.2 1.1 5.5 3.5"/></svg><span>Cadres</span></button>
+          <button type="button" data-shop-kind="pen" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4z"/><path d="M13.5 6.5l4 4"/></svg><span>Couleurs</span></button>
+          <button type="button" data-shop-kind="badge" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M9 13.5L7.5 21l4.5-2.5 4.5 2.5-1.5-7.5"/></svg><span>Badges</span></button>
+          <button type="button" data-shop-kind="pack" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4L17 12H5"/></svg><span>Packs RDC</span></button>
+          <button type="button" data-shop-kind="card" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M6 16c.7-1.4 1.7-2 3-2s2.3.6 3 2"/><path d="M14 10h4M14 14h3"/></svg><span>Carte de joueur</span></button>
+        </div>
+        </div>
+        <div class="shop-items" id="shop-items"></div>
+        <h2>Acheter des pièces</h2>
+        <div class="shop-packs" id="shop-packs"></div>
+        <div class="form-actions">
+          <button type="button" class="btn" id="shop-back">Retour</button>
+        </div>
+        </div>
+      </div>
+    </section>
+
     <section id="screen-game" class="screen" hidden>
       <p id="conn-banner" class="banner" hidden></p>
       <div class="game-shell">
@@ -566,6 +603,7 @@
             <p id="rule-chip"></p>
             <p id="challenge-live" hidden></p>
             <p id="move-count"></p>
+            <button type="button" class="btn slim result-reopen" id="result-reopen" hidden>Voir le résultat</button>
           </div>
           <aside id="reactions" class="reactions" aria-label="Réactions"></aside>
           <div class="board-play">
@@ -665,6 +703,8 @@
           <h2 id="overlay-title"></h2>
           <p id="overlay-text"></p>
           <div class="form-actions" id="overlay-actions"></div>
+          <p class="overlay-coins" id="overlay-coins" hidden></p>
+          <button type="button" class="overlay-peek" id="overlay-peek" hidden></button>
           <p id="overlay-note" hidden></p>
           <div id="overlay-community" class="overlay-community" hidden>
             <p class="overlay-community-lead">Rejoindre notre communauté</p>
@@ -815,6 +855,13 @@
               <span id="admin-sum-messages">…</span>
             </span>
           </button>
+          <button type="button" class="admin-card" data-admin-open="shop">
+            <img class="admin-card-icon" src="img/hub/shop.png" alt="">
+            <span class="admin-card-copy">
+              <strong>Boutique</strong>
+              <span id="admin-sum-shop">Vitrine, chiffres, cadeaux de pièces</span>
+            </span>
+          </button>
           <button type="button" class="admin-card" data-admin-open="robot">
             <img class="admin-card-icon" src="img/hub/icons5.png" alt="">
             <span class="admin-card-copy">
@@ -842,6 +889,24 @@
             <h2>Parties en ligne</h2>
             <div id="admin-chart-online" class="admin-chart"></div>
           </div>
+        </div>
+        <div class="admin-panel" data-admin-panel="shop" hidden>
+          <div class="stats" id="admin-shop-stats"></div>
+          <div id="admin-shop-weeks"></div>
+          <h2>Les plus achetés</h2>
+          <div id="admin-shop-top" class="admin-shop-top"></div>
+          <h2>Gains de pièces</h2>
+          <form id="admin-rules-form" class="admin-rules" novalidate>
+            <div id="admin-rules-list"></div>
+            <button type="submit" class="btn primary">Enregistrer les gains</button>
+          </form>
+          <h2>Donner des pièces</h2>
+          <form id="admin-coins-form" class="admin-coins" novalidate>
+            <input id="admin-coins-player" type="text" maxlength="80" placeholder="Nom ou e-mail du joueur" aria-label="Nom ou e-mail du joueur">
+            <input id="admin-coins-amount" type="number" min="1" max="100000" inputmode="numeric" placeholder="Pièces" aria-label="Nombre de pièces">
+            <input id="admin-coins-note" type="text" maxlength="120" placeholder="Message (facultatif)" aria-label="Message">
+            <button type="submit" class="btn primary">Donner</button>
+          </form>
         </div>
         <div class="admin-panel" data-admin-panel="players" hidden>
           <input id="admin-player-search" class="admin-search" type="search" autocomplete="off" placeholder="Chercher un nom ou un e-mail" aria-label="Chercher un joueur">

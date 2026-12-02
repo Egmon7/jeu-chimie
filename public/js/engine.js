@@ -6,7 +6,15 @@ export const COLORS = {
   black: "#1a1a1a",
   green: "#1f9d57",
   purple: "#7b3ff2",
-  orange: "#f0741a",
+  orange: "#e0650f",
+  // Couleurs de la boutique (voir public/js/shop.js).
+  turquoise: "#0f9a9a",
+  framboise: "#d6336c",
+  bordeaux: "#7a1f3d",
+  foret: "#1e6b3a",
+  ciel: "#2a8ed1",
+  or: "#b07d10",
+  argent: "#6f7d8c",
 };
 
 export const COLOR_KEYS = Object.keys(COLORS);
@@ -14,6 +22,21 @@ export const REACTIONS = ["😂", "😭", "😏", "🤣", "✅", "💔", "❌", 
 export const PEN_STYLES = ["fine", "marker", "pencil", "fountain"];
 export const THEMES = ["classic", "light"];
 export const DIFFICULTIES = ["easy", "medium", "hard", "veryhard", "expert"];
+
+/** Les stylos gratuits : deux couleurs différentes tirées au hasard au début de chaque partie. */
+export const BASE_PENS = ["blue", "red", "black"];
+
+export function basePens(rand = Math.random) {
+  const first = BASE_PENS[Math.floor(rand() * BASE_PENS.length)];
+  const rest = BASE_PENS.filter((color) => color !== first);
+  return { p1Color: first, p2Color: rest[Math.floor(rand() * rest.length)] };
+}
+
+/** Une couleur de base différente de celle-ci (pour le joueur qui arrive dans une salle). */
+export function otherBasePen(taken, rand = Math.random) {
+  const rest = BASE_PENS.filter((color) => color !== taken);
+  return rest[Math.floor(rand() * rest.length)];
+}
 
 export function defaultSettings() {
   return {

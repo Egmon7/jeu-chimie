@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import pg from "pg";
 import { buildLearnReport } from "./learnReport.js";
 import { LEARN_ANALYSIS_VERSION, LEARN_PEOPLE, learnNameKey } from "./learn.js";
+import { publicLook } from "../public/js/shop.js";
 
 const envFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "../.env");
 if (fs.existsSync(envFile)) {
@@ -172,6 +173,41 @@ async function migrate(owner) {
     )
   `);
   await owner.query("CREATE INDEX IF NOT EXISTS visits_day ON visits (day)");
+  await owner.query("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS cosmetics jsonb NOT NULL DEFAULT '{}'::jsonb");
+  await owner.query(`
+    CREATE TABLE IF NOT EXISTS coin_ledger (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      player_id uuid NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+      amount int NOT NULL,
+      reason text NOT NULL CHECK (char_length(reason) <= 40),
+      ref text NOT NULL DEFAULT '' CHECK (char_length(ref) <= 120),
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await owner.query("CREATE UNIQUE INDEX IF NOT EXISTS coin_ledger_ref ON coin_ledger (player_id, ref) WHERE ref <> ''");
+  await owner.query("CREATE INDEX IF NOT EXISTS coin_ledger_player ON coin_ledger (player_id)");
+  await owner.query(`
+    CREATE TABLE IF NOT EXISTS shop_owned (
+      player_id uuid NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+      item_id text NOT NULL CHECK (char_length(item_id) <= 40),
+      bought_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (player_id, item_id)
+    )
+  `);
+  await owner.query(`
+    CREATE TABLE IF NOT EXISTS coin_rules (
+      id int PRIMARY KEY CHECK (id = 1),
+      rules jsonb NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await owner.query(`
+    CREATE TABLE IF NOT EXISTS shop_weeks (
+      week date PRIMARY KEY,
+      offers jsonb NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
   await owner.query("CREATE TABLE IF NOT EXISTS xp_rules (version int PRIMARY KEY, since timestamptz NOT NULL DEFAULT now())");
   await owner.query("INSERT INTO xp_rules (version) VALUES (2) ON CONFLICT (version) DO NOTHING");
   await owner.query(`
@@ -201,7 +237,7 @@ async function migrate(owner) {
   await owner.query("ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_kind_check");
   await owner.query(`
     ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check
-    CHECK (kind IN ('welcome', 'challenge', 'invite', 'streak', 'message', 'tournament', 'match', 'robot'))
+    CHECK (kind IN ('welcome', 'challenge', 'invite', 'streak', 'message', 'tournament', 'match', 'robot', 'coins'))
   `);
   await owner.query("CREATE INDEX IF NOT EXISTS notifications_player ON notifications (player_id, created_at DESC)");
   await owner.query("CREATE UNIQUE INDEX IF NOT EXISTS notifications_once ON notifications (player_id, kind, ref) WHERE ref <> ''");
@@ -433,7 +469,7 @@ export async function upsertProfile({ id, name, email, icon, photo }) {
 }
 
 export async function readProfile(id) {
-  const { rows } = await pool.query("SELECT name, email, icon, photo FROM profiles WHERE id = $1", [id]);
+  const { rows } = await pool.query("SELECT name, email, icon, photo, cosmetics FROM profiles WHERE id = $1", [id]);
   return rows[0] || null;
 }
 
@@ -1620,6 +1656,215 @@ export async function adminOverview() {
   };
 }
 
+/* ---------- Pièces et boutique ---------- */
+
+/** Le solde = la somme du livre des pièces (chaque gain et chaque dépense est une ligne). */
+export async function coinBalance(playerId) {
+  const { rows } = await pool.query("SELECT COALESCE(SUM(amount), 0)::int AS balance FROM coin_ledger WHERE player_id = $1", [playerId]);
+  return Number(rows[0]?.balance) || 0;
+}
+
+/** Solde, objets possédés et équipement d'un joueur. */
+export async function shopState(playerId) {
+  const [{ rows: owned }, { rows: prof }] = await Promise.all([
+    pool.query("SELECT item_id FROM shop_owned WHERE player_id = $1 ORDER BY bought_at", [playerId]),
+    pool.query("SELECT cosmetics FROM profiles WHERE id = $1", [playerId]),
+  ]);
+  return {
+    balance: await coinBalance(playerId),
+    owned: owned.map((row) => row.item_id),
+    equipped: prof[0]?.cosmetics && typeof prof[0].cosmetics === "object" ? prof[0].cosmetics : {},
+  };
+}
+
+/**
+ * Achat : une seule fois par objet, seulement si le solde suffit. Le prix vient du serveur.
+ * Un verrou par joueur empêche deux achats simultanés de dépenser deux fois les mêmes pièces.
+ */
+export async function buyShopItem(playerId, itemId, price) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`coins:${playerId}`]);
+    const { rows: had } = await client.query("SELECT 1 FROM shop_owned WHERE player_id = $1 AND item_id = $2", [playerId, itemId]);
+    if (had.length) {
+      await client.query("ROLLBACK");
+      return { error: "owned" };
+    }
+    const { rows: bal } = await client.query("SELECT COALESCE(SUM(amount), 0)::int AS balance FROM coin_ledger WHERE player_id = $1", [playerId]);
+    const balance = Number(bal[0]?.balance) || 0;
+    if (balance < price) {
+      await client.query("ROLLBACK");
+      return { error: "poor", balance };
+    }
+    await client.query("INSERT INTO coin_ledger (player_id, amount, reason, ref) VALUES ($1, $2, 'achat', $3)", [playerId, -price, `achat:${itemId}`]);
+    await client.query("INSERT INTO shop_owned (player_id, item_id) VALUES ($1, $2)", [playerId, itemId]);
+    await client.query("COMMIT");
+    return { ok: true, balance: balance - price };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Équiper (ou retirer avec null) un objet dans un emplacement : frame, pen, badge, title, card. */
+export async function equipShopItem(playerId, slot, itemId) {
+  const { rows } = await pool.query(
+    `UPDATE profiles SET cosmetics = CASE WHEN $3::text IS NULL THEN cosmetics - $2::text ELSE cosmetics || jsonb_build_object($2::text, $3::text) END
+     WHERE id = $1 RETURNING cosmetics`,
+    [playerId, slot, itemId],
+  );
+  return rows[0]?.cosmetics || {};
+}
+
+/** La vitrine choisie par l'admin pour une semaine, sinon null (vitrine automatique). */
+export async function getShopWeek(week) {
+  const { rows } = await pool.query("SELECT offers FROM shop_weeks WHERE week = $1::date", [week]);
+  return Array.isArray(rows[0]?.offers) ? rows[0].offers : null;
+}
+
+export async function setShopWeek(week, offers) {
+  if (!offers) {
+    await pool.query("DELETE FROM shop_weeks WHERE week = $1::date", [week]);
+    return;
+  }
+  await pool.query(
+    `INSERT INTO shop_weeks (week, offers) VALUES ($1::date, $2::text::jsonb)
+     ON CONFLICT (week) DO UPDATE SET offers = EXCLUDED.offers, updated_at = now()`,
+    [week, JSON.stringify(offers)],
+  );
+}
+
+/** Les chiffres de la boutique pour l'admin. */
+export async function shopAdminStats() {
+  const [{ rows: money }, { rows: top }] = await Promise.all([
+    pool.query(`
+      SELECT
+        COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0)::int AS gained,
+        COALESCE(-SUM(amount) FILTER (WHERE reason = 'achat'), 0)::int AS spent,
+        COALESCE(SUM(amount), 0)::int AS circulating,
+        COALESCE(SUM(amount) FILTER (WHERE reason = 'cadeau'), 0)::int AS gifted,
+        (SELECT COUNT(*)::int FROM shop_owned) AS sold,
+        (SELECT COUNT(DISTINCT player_id)::int FROM shop_owned) AS buyers
+      FROM coin_ledger`),
+    pool.query("SELECT item_id, COUNT(*)::int AS n FROM shop_owned GROUP BY item_id ORDER BY n DESC, item_id LIMIT 10"),
+  ]);
+  return { ...money[0], top };
+}
+
+/** Un joueur par son e-mail exact, sinon par son nom (s'il n'y en a qu'un). */
+export async function findPlayerForAdmin(query) {
+  const text = String(query || "").trim();
+  if (!text) return null;
+  const { rows } = await pool.query(
+    `SELECT id, name FROM profiles
+     WHERE lower(email) = lower($1) OR lower(trim(name)) = lower($1)
+     ORDER BY (lower(email) = lower($1)) DESC LIMIT 2`,
+    [text],
+  );
+  if (!rows.length) return null;
+  if (rows.length > 1 && rows[0].name.toLowerCase() === rows[1].name.toLowerCase()) return { ambiguous: true };
+  return rows[0];
+}
+
+/** Donner des pièces (cadeau de l'admin), inscrit dans le livre des pièces. */
+export async function grantCoins(playerId, amount, note) {
+  await pool.query(
+    "INSERT INTO coin_ledger (player_id, amount, reason, ref) VALUES ($1, $2, 'cadeau', $3)",
+    [playerId, amount, `cadeau:${randomBytes(6).toString("hex")}`],
+  );
+  return note;
+}
+
+/* ---------- Gagner des pièces ---------- */
+
+const PARIS_TODAY = "(created_at AT TIME ZONE 'Europe/Paris')::date = (now() AT TIME ZONE 'Europe/Paris')::date";
+
+/**
+ * Ajoute un gain au livre des pièces, une seule fois par référence (pas de double gain).
+ * dayCap : plafond du jour pour ce motif (le gain est réduit s'il le dépasse).
+ * perDay : { prefix, limit } — au plus limit gains du jour dont la référence commence par prefix.
+ * Renvoie { amount, balance } ; amount = 0 si rien n'a été donné.
+ */
+export async function earnCoins(playerId, { amount, reason, ref, dayCap = null, perDay = null }) {
+  const want = Math.max(0, Math.round(Number(amount) || 0));
+  if (!want || !ref) return { amount: 0, balance: null };
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`coins:${playerId}`]);
+    const { rows: seen } = await client.query("SELECT 1 FROM coin_ledger WHERE player_id = $1 AND ref = $2", [playerId, ref]);
+    let grant = seen.length ? 0 : want;
+    if (grant && dayCap != null) {
+      const { rows } = await client.query(
+        `SELECT COALESCE(SUM(amount), 0)::int AS n FROM coin_ledger WHERE player_id = $1 AND reason = $2 AND ${PARIS_TODAY}`,
+        [playerId, reason],
+      );
+      grant = Math.max(0, Math.min(grant, dayCap - (Number(rows[0]?.n) || 0)));
+    }
+    if (grant && perDay) {
+      const { rows } = await client.query(
+        `SELECT COUNT(*)::int AS n FROM coin_ledger WHERE player_id = $1 AND reason = $2 AND starts_with(ref, $3) AND ${PARIS_TODAY}`,
+        [playerId, reason, perDay.prefix],
+      );
+      if ((Number(rows[0]?.n) || 0) >= perDay.limit) grant = 0;
+    }
+    if (grant) {
+      await client.query("INSERT INTO coin_ledger (player_id, amount, reason, ref) VALUES ($1, $2, $3, $4)", [playerId, grant, reason, ref]);
+    }
+    const { rows: bal } = await client.query("SELECT COALESCE(SUM(amount), 0)::int AS balance FROM coin_ledger WHERE player_id = $1", [playerId]);
+    await client.query("COMMIT");
+    return { amount: grant, balance: Number(bal[0]?.balance) || 0 };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Les jours de connexion payés (les plus récents d'abord), pour compter la série. */
+export async function loginDays(playerId) {
+  const { rows } = await pool.query(
+    "SELECT substr(ref, 6) AS day FROM coin_ledger WHERE player_id = $1 AND reason = 'connexion' AND starts_with(ref, 'jour:') ORDER BY created_at DESC LIMIT 14",
+    [playerId],
+  );
+  return rows.map((row) => row.day);
+}
+
+/** Les derniers mouvements de pièces d'un joueur. */
+export async function coinHistory(playerId, limit = 30) {
+  const { rows } = await pool.query(
+    "SELECT amount, reason, ref, created_at FROM coin_ledger WHERE player_id = $1 ORDER BY created_at DESC LIMIT $2",
+    [playerId, limit],
+  );
+  return rows.map((row) => ({ amount: row.amount, reason: row.reason, ref: row.ref, at: new Date(row.created_at).toISOString() }));
+}
+
+export async function getCoinRules() {
+  const { rows } = await pool.query("SELECT rules FROM coin_rules WHERE id = 1");
+  return rows[0]?.rules || null;
+}
+
+export async function setCoinRules(rules) {
+  await pool.query(
+    `INSERT INTO coin_rules (id, rules) VALUES (1, $1::text::jsonb)
+     ON CONFLICT (id) DO UPDATE SET rules = EXCLUDED.rules, updated_at = now()`,
+    [JSON.stringify(rules)],
+  );
+}
+
+/** Pour les salles : l'équipement et les objets possédés d'un joueur (couleur, réactions, cadre). */
+export async function lookOf(playerId) {
+  const [{ rows: prof }, { rows: owned }] = await Promise.all([
+    pool.query("SELECT cosmetics FROM profiles WHERE id = $1", [playerId]),
+    pool.query("SELECT item_id FROM shop_owned WHERE player_id = $1", [playerId]),
+  ]);
+  return { cosmetics: prof[0]?.cosmetics || {}, owned: owned.map((row) => row.item_id) };
+}
+
 export async function insertMessage({ name, body }) {
   await pool.query(
     "INSERT INTO messages (id, name, body) VALUES ($1, $2, $3)",
@@ -1758,6 +2003,7 @@ function packRank(rows) {
     expertWins: row.expert_wins,
     rank: Number(row.rank),
     people: Number(row.people),
+    look: publicLook(row.cosmetics),
   }));
 }
 
@@ -1838,7 +2084,7 @@ async function generalRankRows() {
        SELECT player_id, SUM(xp)::int AS xp FROM defi_rewards GROUP BY player_id
      ),
      scored AS (
-       SELECT p.id, p.public_id, p.name, p.icon, COALESCE(p.photo, '') AS photo,
+       SELECT p.id, p.public_id, p.name, p.icon, COALESCE(p.photo, '') AS photo, p.cosmetics,
          (COALESCE(t.xp, 0) + COALESCE(f.xp, 0) + COALESCE(st.xp, 0) + COALESCE(tx.xp, 0) + COALESCE(dx.xp, 0))::int AS xp,
          COALESCE(t.houses, 0)::int AS houses,
          COALESCE(t.best, 0)::int AS best,
@@ -1857,7 +2103,7 @@ async function generalRankRows() {
               COUNT(*) OVER () AS people
        FROM scored
      )
-     SELECT id::text AS owner, public_id::text AS id, name, icon, photo, xp, houses, best, games, wins, expert_wins, rank, people
+     SELECT id::text AS owner, public_id::text AS id, name, icon, photo, cosmetics, xp, houses, best, games, wins, expert_wins, rank, people
      FROM ranked
      ORDER BY rank`,
   );
@@ -1870,7 +2116,7 @@ async function onlineRankRows() {
      totals AS (${TOTALS_SQL}),
      tourney_xp AS (${TOURNEY_XP_SQL}),
      scored AS (
-       SELECT p.id, p.public_id, p.name, p.icon, COALESCE(p.photo, '') AS photo,
+       SELECT p.id, p.public_id, p.name, p.icon, COALESCE(p.photo, '') AS photo, p.cosmetics,
          (COALESCE(t.xp, 0) + COALESCE(tx.xp, 0))::int AS xp,
          COALESCE(t.houses, 0)::int AS houses,
          COALESCE(t.best, 0)::int AS best,
@@ -1887,7 +2133,7 @@ async function onlineRankRows() {
               COUNT(*) OVER () AS people
        FROM scored
      )
-     SELECT id::text AS owner, public_id::text AS id, name, icon, photo, xp, houses, best, games, wins, expert_wins, rank, people
+     SELECT id::text AS owner, public_id::text AS id, name, icon, photo, cosmetics, xp, houses, best, games, wins, expert_wins, rank, people
      FROM ranked
      ORDER BY rank`,
   );

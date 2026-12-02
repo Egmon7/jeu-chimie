@@ -8,6 +8,10 @@ import { Server } from "socket.io";
 import {
   abandon,
   applyMove,
+  basePens,
+  otherBasePen,
+  BASE_PENS,
+  COLORS,
   cleanName,
   createGame,
   legalMoves,
@@ -24,8 +28,24 @@ import {
   LEARN_CHECKPOINT,
 } from "./learn.js";
 import { runLearnJob } from "./learnJobs.js";
-import { ONLINE_SUCCESS, defisNow } from "../public/js/defis.js";
+import { ONLINE_SUCCESS, defisNow, msUntilRenew, parisDay, parisWeek } from "../public/js/defis.js";
+import { COIN_RULES, cleanCoinRules, robotCoins, robotWinChecked } from "./coins.js";
+import { itemSlots, pensTooClose, priceFromOffers, publicLook, shopItem, specialWeek, weekOffers, SHOP_ITEMS } from "../public/js/shop.js";
 import {
+  coinHistory,
+  earnCoins,
+  getCoinRules,
+  loginDays,
+  setCoinRules,
+  findPlayerForAdmin,
+  getShopWeek,
+  grantCoins,
+  setShopWeek,
+  shopAdminStats,
+  buyShopItem,
+  equipShopItem,
+  lookOf,
+  shopState,
   DEFI_DAY_CAP,
   generalRanks,
   saveOnceReward,
@@ -139,7 +159,6 @@ const CONNECTIONS_PER_IP = 120;
 const WAITING_ROOM_MS = 20 * 60 * 1000;
 const PLAY_GRACE_MS = 50_000;
 const PHOTO_URL = /^https:\/\/res\.cloudinary\.com\/ka4h4lpk\/image\/upload\/[A-Za-z0-9_./%-]{1,360}$/;
-const PEN_COLORS = ["red", "blue", "black", "green", "purple"];
 
 app.disable("x-powered-by");
 app.use("/api", (req, res, next) => {
@@ -1299,11 +1318,12 @@ async function checkSuccess(playerId) {
     const xp = await saveOnceReward(playerId, item.id, item.xp);
     if (xp === null) continue;
     state.earned.add(item.id);
+    const coins = (await giveCoins(playerId, { amount: Math.max(50, Math.min(200, item.xp)), reason: "succes", ref: `succes:${item.id}` }, `Succès : ${item.name}`).catch(() => ({ amount: 0 }))).amount;
     await notify(playerId, {
       kind: "challenge",
       ref: item.id,
       title: `Succès gagné : ${item.name}`,
-      body: `${item.text} +${xp} XP ajoutés à ta progression.`,
+      body: `${item.text} +${xp} XP ajoutés à ta progression.${coins ? ` +${coins} pièces.` : ""}`,
       link: "challenges",
     });
   }
@@ -1322,11 +1342,27 @@ async function checkDefis(playerId) {
       if (!item.done || given.has(`${item.id}:${set.period}`)) continue;
       const xp = await saveDefiReward(playerId, item.id, set.period, item.xp);
       if (xp === null) continue;
-      const body = xp >= item.xp
+      const rules = await coinRules();
+      // Chaque défi a son montant de pièces ; plafond de pièces des défis par jour.
+      const want = Number(item.coins) || 0;
+      const coins = (await giveCoins(playerId, {
+        amount: want,
+        reason: "defi",
+        ref: `defi:${item.id}:${set.period}`,
+        dayCap: rules.defiCap,
+      }, kind === "week" ? "Défi de la semaine" : "Défi du jour").catch(() => ({ amount: 0 }))).amount;
+      const plus = !want
+        ? ""
+        : coins >= want
+          ? ` +${coins} pièces.`
+          : coins
+            ? ` +${coins} pièces (plafond de ${rules.defiCap} pièces de défis par jour).`
+            : ` Plafond de ${rules.defiCap} pièces de défis atteint aujourd’hui.`;
+      const body = (xp >= item.xp
         ? `+${xp} XP ajoutés à ta progression.`
         : xp > 0
           ? `+${xp} XP : le plafond de ${DEFI_DAY_CAP} XP de défis par jour est atteint.`
-          : `Défi coché. Le plafond de ${DEFI_DAY_CAP} XP de défis par jour est déjà atteint.`;
+          : `Défi coché. Le plafond de ${DEFI_DAY_CAP} XP de défis par jour est déjà atteint.`) + plus;
       await notify(playerId, {
         kind: "challenge",
         ref: `${item.id}:${set.period}`,
@@ -1360,6 +1396,309 @@ app.get("/api/defis", api(async (req, res) => {
   });
   const success = ONLINE_SUCCESS.map(({ id: key, name, text, xp }) => ({ id: key, name, text, xp, done: state.earned.has(key) }));
   res.json({ day: pack(day), week: pack(week), success, todayXp: await defiXpToday(id), cap: DEFI_DAY_CAP });
+}));
+
+/* ---------- Boutique ---------- */
+
+/* ---------- Gagner des pièces ---------- */
+
+let coinRulesCache = null;
+
+/** Les montants des gains (réglés dans l'Admin), gardés une minute. */
+async function coinRules() {
+  if (coinRulesCache && coinRulesCache.at > Date.now() - 60 * 1000) return coinRulesCache.rules;
+  const rules = cleanCoinRules(await getCoinRules().catch(() => null));
+  coinRulesCache = { at: Date.now(), rules };
+  return rules;
+}
+
+/** Donne des pièces (une seule fois par référence) et prévient les onglets ouverts du joueur. */
+async function giveCoins(playerId, gain, why, tell = true) {
+  if (!isUuid(playerId) || !dbReady()) return { amount: 0, balance: null };
+  const result = await earnCoins(playerId, gain);
+  if (result.amount > 0 && tell) {
+    for (const sock of io.sockets.sockets.values()) {
+      if (sock.data.account === playerId) sock.emit("coins", { amount: result.amount, balance: result.balance, why });
+    }
+  }
+  return result;
+}
+
+function giveCoinsLater(playerId, gain, why) {
+  giveCoins(playerId, gain, why).catch((error) => console.error("Pièces:", error.message));
+}
+
+/** Partie en ligne finie (hors tournoi) : victoire, nul ou défaite jouée jusqu'au bout ; au plus N par jour contre le même adversaire. */
+/** Une partie en ligne ne rapporte des pièces que si elle a vraiment été jouée (contre les abandons arrangés). */
+const MIN_PAID_MOVES = 20;
+
+async function onlineCoins(room, seat, opponentId, winner, reason, at, moves) {
+  if (moves < MIN_PAID_MOVES) return;
+  const rules = await coinRules();
+  const won = winner === seat;
+  const lost = winner === 1 - seat;
+  if (lost && ["abandon", "forfeit", "absence", "left"].includes(reason)) return;
+  const amount = won ? rules.onlineWin : lost ? rules.onlineLoss : rules.onlineDraw;
+  const opp = opponentId || "invite";
+  await giveCoins(room.players[seat].id, {
+    amount,
+    reason: won ? "victoire" : "en ligne",
+    ref: `ligne:${opp}:${room.code}:${at}`,
+    perDay: { prefix: `ligne:${opp}:`, limit: rules.onlinePerOpponent },
+  }, won ? "Victoire en ligne" : lost ? "Partie jouée jusqu'au bout" : "Match nul");
+}
+
+/** Tournoi : participation, tour gagné, finaliste, vainqueur (multiplié pour un tournoi officiel). */
+async function tourneyCoins(result, reason) {
+  const rules = await coinRules();
+  const people = await tourneyPeople(result.code).catch(() => null);
+  const x = people?.official ? rules.tourneyOfficial : 1;
+  const code = result.code;
+  const other = result.round === "final" ? result.runnerUp : result.loser;
+  const join = (pid) => giveCoins(pid, { amount: rules.tourneyJoin * x, reason: "tournoi", ref: `tournoi:${code}:part` }, "Participation au tournoi");
+  // Personne n'est venu : rien pour ce match. Forfait : rien pour l'absent.
+  if (reason === "absence") return;
+  if (isUuid(result.winner)) await join(result.winner);
+  if (isUuid(other) && reason !== "forfeit") await join(other);
+  if (result.round !== "final") {
+    await giveCoins(result.winner, { amount: rules.tourneyRound * x, reason: "tournoi", ref: `tournoi:${code}:${result.round}` }, "Tour de tournoi gagné");
+    return;
+  }
+  await giveCoins(result.winner, { amount: rules.tourneyWinner * x, reason: "tournoi", ref: `tournoi:${code}:fin` }, "Vainqueur du tournoi");
+  if (isUuid(other)) await giveCoins(other, { amount: rules.tourneyFinalist * x, reason: "tournoi", ref: `tournoi:${code}:fin` }, "Finaliste du tournoi");
+}
+
+/** Connexion du jour : +N une fois par jour (Paris), et un bonus au 7e jour de suite. */
+async function dailyCoins(playerId) {
+  const rules = await coinRules();
+  const day = parisDay();
+  const first = await giveCoins(playerId, { amount: rules.loginDay, reason: "connexion", ref: `jour:${day}` }, "Connexion du jour", false);
+  if (!first.amount) return null;
+  const days = new Set(await loginDays(playerId));
+  let streak = 0;
+  for (let at = Date.now(); days.has(parisDay(at)); at -= 86400000) streak += 1;
+  let bonus = 0;
+  if (streak > 0 && streak % 7 === 0) {
+    bonus = (await giveCoins(playerId, { amount: rules.loginWeek, reason: "connexion", ref: `serie:${day}` }, "7 jours de suite", false)).amount;
+  }
+  return { amount: first.amount + bonus, bonus, streak };
+}
+
+/** La vitrine d'une semaine : celle choisie par l'admin, sinon la vitrine automatique. */
+async function offersFor(week) {
+  const chosen = await getShopWeek(week).catch(() => null);
+  return chosen || weekOffers(week);
+}
+
+/** Ce que voit la page : solde, objets possédés, équipement, vitrine de la semaine (prix calculés ici). */
+async function shopPayload(playerId) {
+  const state = await shopState(playerId);
+  const week = parisWeek();
+  const offers = await offersFor(week);
+  return {
+    ...state,
+    week,
+    offers,
+    special: specialWeek(week),
+    renewMs: msUntilRenew("week"),
+    prices: Object.fromEntries(SHOP_ITEMS.map((item) => [item.id, priceFromOffers(item, offers)])),
+  };
+}
+
+app.get("/api/shop", api(async (req, res) => {
+  const id = await sessionAccount(req, res);
+  if (!id) return;
+  const daily = await dailyCoins(id).catch((error) => {
+    console.error("Pièces du jour:", error.message);
+    return null;
+  });
+  res.json({ ...(await shopPayload(id)), daily });
+}));
+
+app.get("/api/coins/history", api(async (req, res) => {
+  const id = await sessionAccount(req, res);
+  if (!id) return;
+  res.json({ history: await coinHistory(id, 40) });
+}));
+
+/** Victoire contre le robot : le serveur rejoue la partie avant de payer (plafond du jour). */
+app.post("/api/coins/robot", api(async (req, res) => {
+  const id = await sessionAccount(req, res);
+  if (!id) return;
+  if (limited(`${id}:coins-robot`, 40, 60 * 60 * 1000)) {
+    res.json({ amount: 0 });
+    return;
+  }
+  const body = asObject(req.body);
+  const rows = Number(body.rows);
+  const cols = Number(body.cols);
+  const level = String(body.difficulty || "");
+  const packed = typeof body.moves === "string" && /^([01][0-9a-z]{2})+$/.test(body.moves) ? body.moves : "";
+  if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 2 || cols < 2 || rows > 32 || cols > 32 || !LEARN_LEVELS.has(level) || !packed) {
+    res.status(400).json({ error: "Partie invalide." });
+    return;
+  }
+  const moves = [];
+  for (let i = 0; i < packed.length; i += 3) {
+    moves.push({ seat: Number(packed[i]), r: parseInt(packed[i + 1], 36), c: parseInt(packed[i + 2], 36) });
+  }
+  const settings = normalizeSettings({
+    rows,
+    cols,
+    extraTurn: body.extraTurn !== false,
+    scoreLimit: Number(body.scoreLimit) || 0,
+    timeMode: String(body.timeMode || "none"),
+    timeLimit: Number(body.timeLimit) || undefined,
+    difficulty: level,
+  });
+  const starter = Number(body.starter) === 1 ? 1 : 0;
+  let won = false;
+  try {
+    won = moves.length >= 4 && moves.length <= (rows + 1) * (cols + 1) && robotWinChecked(settings, starter, moves, String(body.reason || ""));
+  } catch {
+    won = false;
+  }
+  if (!won) {
+    res.json({ amount: 0 });
+    return;
+  }
+  const rules = await coinRules();
+  const want = robotCoins(rules, level);
+  const ref = `robot:${createHash("sha256").update(`${level}|${rows}x${cols}|${starter}|${packed}`).digest("hex").slice(0, 40)}`;
+  const result = await giveCoins(id, { amount: want, reason: "robot", ref, dayCap: rules.robotDayCap }, "Victoire contre le robot", false);
+  res.json({ amount: result.amount, balance: result.balance, capped: result.amount < want, cap: rules.robotDayCap });
+}));
+
+app.post("/api/shop/buy", api(async (req, res) => {
+  const id = await sessionAccount(req, res);
+  if (!id) return;
+  const item = shopItem(req.body?.item);
+  if (!item) {
+    res.status(400).json({ error: "Objet inconnu." });
+    return;
+  }
+  const result = await buyShopItem(id, item.id, priceFromOffers(item, await offersFor(parisWeek())));
+  if (result.error === "owned") {
+    res.status(409).json({ error: "Tu as déjà cet objet." });
+    return;
+  }
+  if (result.error === "poor") {
+    res.status(402).json({ error: "Pas assez de pièces.", balance: result.balance });
+    return;
+  }
+  refreshLook(id);
+  res.json(await shopPayload(id));
+}));
+
+/** Emplacements où l'on équipe un objet (un pack en occupe plusieurs, voir itemSlots). */
+const EQUIP_SLOTS = new Set(["frame", "pen", "badge", "title", "card"]);
+
+app.post("/api/shop/equip", api(async (req, res) => {
+  const id = await sessionAccount(req, res);
+  if (!id) return;
+  const slot = String(req.body?.slot || "");
+  if (!EQUIP_SLOTS.has(slot)) {
+    res.status(400).json({ error: "Emplacement inconnu." });
+    return;
+  }
+  const raw = req.body?.item;
+  if (raw == null || raw === "") {
+    await equipShopItem(id, slot, null);
+  } else {
+    const item = shopItem(raw);
+    const state = await shopState(id);
+    if (!item || !itemSlots(item).includes(slot) || !state.owned.includes(item.id)) {
+      res.status(400).json({ error: "Tu ne peux pas équiper cet objet." });
+      return;
+    }
+    await equipShopItem(id, slot, item.id);
+  }
+  refreshLook(id);
+  res.json(await shopPayload(id));
+}));
+
+/** Le lundi suivant (heure de Paris). */
+function nextWeekKey(week) {
+  const [y, m, d] = week.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10);
+}
+
+app.get("/api/admin/shop", api(async (req, res) => {
+  const id = await adminAccount(req, res);
+  if (!id) return;
+  const now = parisWeek();
+  const weeks = [];
+  for (const week of [now, nextWeekKey(now)]) {
+    const chosen = await getShopWeek(week);
+    weeks.push({ week, offers: chosen || weekOffers(week), manual: Boolean(chosen), auto: weekOffers(week), special: specialWeek(week) });
+  }
+  res.json({ weeks, stats: await shopAdminStats(), rules: await coinRules(), ruleMeta: COIN_RULES.map(({ key, label }) => ({ key, label })) });
+}));
+
+app.post("/api/admin/shop/week", api(async (req, res) => {
+  const id = await adminAccount(req, res);
+  if (!id) return;
+  const now = parisWeek();
+  const week = String(req.body?.week || "");
+  if (week !== now && week !== nextWeekKey(now)) {
+    res.status(400).json({ error: "Seulement cette semaine ou la suivante." });
+    return;
+  }
+  const raw = req.body?.offers;
+  if (raw == null) {
+    await setShopWeek(week, null);
+    res.json({ ok: true });
+    return;
+  }
+  const offers = Array.isArray(raw) ? raw.slice(0, 4).map((entry) => ({
+    id: String(entry?.id || ""),
+    slot: "choix",
+    discount: Math.max(0, Math.min(60, Math.round(Number(entry?.discount) || 0))),
+  })) : [];
+  const ids = offers.map((offer) => offer.id);
+  if (offers.length !== 4 || ids.some((itemId) => !shopItem(itemId)) || new Set(ids).size !== 4) {
+    res.status(400).json({ error: "Choisis 4 objets différents." });
+    return;
+  }
+  await setShopWeek(week, offers);
+  res.json({ ok: true });
+}));
+
+app.post("/api/admin/coins/rules", api(async (req, res) => {
+  const id = await adminAccount(req, res);
+  if (!id) return;
+  const rules = cleanCoinRules(asObject(req.body).rules);
+  await setCoinRules(rules);
+  coinRulesCache = null;
+  res.json({ ok: true, rules });
+}));
+
+app.post("/api/admin/coins", api(async (req, res) => {
+  const id = await adminAccount(req, res);
+  if (!id) return;
+  const amount = Math.round(Number(req.body?.amount));
+  if (!Number.isInteger(amount) || amount < 1 || amount > 100000) {
+    res.status(400).json({ error: "Entre 1 et 100 000 pièces." });
+    return;
+  }
+  const target = await findPlayerForAdmin(req.body?.player);
+  if (!target) {
+    res.status(404).json({ error: "Joueur introuvable (nom ou e-mail exact)." });
+    return;
+  }
+  if (target.ambiguous) {
+    res.status(409).json({ error: "Plusieurs joueurs ont ce nom : utilise l'e-mail." });
+    return;
+  }
+  const note = String(req.body?.note || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 120);
+  await grantCoins(target.id, amount, note);
+  notifyLater(target.id, {
+    kind: "coins",
+    title: `Tu as reçu ${amount.toLocaleString("fr-FR")} pièces`,
+    body: note || "Un cadeau de l'équipe Jeu - chimie. Passe à la boutique !",
+    link: "shop",
+  });
+  res.json({ ok: true, name: target.name });
 }));
 
 app.delete("/api/games/:id", api(async (req, res) => {
@@ -1673,6 +2012,7 @@ function snapshot(room, event = null) {
           color: player.color,
           photo: seatPhoto(player),
           connected: player.connected,
+          look: player.look || null,
           present: true,
           forfeitAt: player.connected === false ? (room.forfeitAt?.[index] || null) : null,
         }
@@ -1860,8 +2200,7 @@ async function startTourneyMatches(code) {
       ...TOURNEY_RULES[match.round],
       p1Name: match.p1_name,
       p2Name: match.p2_name,
-      p1Color: "blue",
-      p2Color: "red",
+      ...basePens(),
     });
     rooms.set(roomCode, {
       code: roomCode,
@@ -1934,6 +2273,7 @@ function concludeTourneyMatch(room) {
   }).then(async (result) => {
     if (!result) return;
     tourneyResultAlertLater(result);
+    tourneyCoins(result, reason).catch((error) => console.error("Pièces de tournoi:", error.message));
     if (result.next === "done") {
       for (const pid of [result.winner, result.runnerUp]) {
         if (isUuid(pid)) checkSuccess(pid).catch((error) => console.error("Succès:", error.message));
@@ -2234,6 +2574,7 @@ function saveOnlineMatch(room) {
       const player = room.players[seat];
       if (!isUuid(player?.id)) continue;
       notifyLater(player.id, matchNote(seat, names, scores, winner, game.reason));
+      if (!room.tournament) onlineCoins(room, seat, ids[1 - seat], winner, game.reason, at, Number(game.movesPlayed) || 0).catch((error) => console.error("Pièces en ligne:", error.message));
       if (winner === seat) celebrateStreak(player.id);
       checkDefisLater(player.id);
     }
@@ -2257,7 +2598,7 @@ function watchSnapshot(room, event = null) {
     game: room.game,
     paused: room.game?.status === "playing" ? clockPaused(room) : null,
     settings: { p1Color: room.settings.p1Color, p2Color: room.settings.p2Color, p1Name: room.settings.p1Name, p2Name: room.settings.p2Name },
-    seats: room.players.map((player) => (player ? { name: player.name, color: player.color, photo: seatPhoto(player), connected: player.connected } : null)),
+    seats: room.players.map((player) => (player ? { name: player.name, color: player.color, photo: seatPhoto(player), connected: player.connected, look: player.look || null } : null)),
     tournament: room.tournament ? { round: room.tournament.round } : null,
     event: event && ["move", "timeout", "skip", "golden", "start", "forfeit", "abandon", "time"].includes(event.type) ? event : null,
     watchers: watcherList(room).length,
@@ -2464,7 +2805,7 @@ function findMatches() {
       state,
       live: state === "playing",
       tournament: room.tournament ? room.tournament.round : "",
-      players: players.map((player) => ({ name: player.name, photo: seatPhoto(player) })),
+      players: players.map((player) => ({ name: player.name, photo: seatPhoto(player), look: player.look || null })),
       scores: room.game ? [Number(room.game.scores[0]) || 0, Number(room.game.scores[1]) || 0] : null,
       ids: players.map((player) => player.id),
       code: room.code,
@@ -2522,6 +2863,7 @@ function findPeople(except) {
         token: item.token,
         name: item.name,
         photo: item.photo,
+        look: lookOfAccount(item.id),
         busy: paired ? true : phase === "finished" ? false : accountBusy(item) || activity !== "",
         activity,
         match: paired ? room.matchId : "",
@@ -2730,7 +3072,8 @@ io.on("connection", (socket) => {
     if (rooms.size >= ROOM_LIMIT) return ack?.({ ok: false, error: "Le serveur est plein." });
     if (createBlocked(socket)) return ack?.({ ok: false, error: "Trop de salles créées." });
     // Règle unique : si tu encercles, tu rejoues.
-    const settings = normalizeSettings({ ...payload.settings, extraTurn: true, p1Name: payload.name });
+    // Stylos tirés au hasard (bleu, rouge, noir), quoi que la page envoie.
+    const settings = normalizeSettings({ ...payload.settings, ...basePens(), extraTurn: true, p1Name: payload.name });
     const code = makeRoomCode(rooms);
     const room = {
       code,
@@ -2800,13 +3143,8 @@ io.on("connection", (socket) => {
     if (liveRoom(socket)) return ack?.({ ok: false, error: "Quitte d’abord la salle en cours." });
     if (room.players[1]) return ack?.({ ok: false, error: "Cette salle est complète." });
     const name = cleanName(payload.name, "Joueur 2");
-    let color = payload.color;
-    if (!PEN_COLORS.includes(color) || color === room.settings.p1Color) {
-      color = room.settings.p2Color === room.settings.p1Color ? "red" : room.settings.p2Color;
-      if (!PEN_COLORS.includes(color) || color === room.settings.p1Color) {
-        color = PEN_COLORS.find((item) => item !== room.settings.p1Color);
-      }
-    }
+    // Le joueur qui arrive reçoit au hasard une couleur de base différente (et pas trop proche).
+    const color = baseFor(room.settings.p1Color);
     room.settings = { ...room.settings, p2Name: name, p2Color: color };
     room.players[1] = { id: key, name, color, socketId: socket.id, connected: true };
     room.ready[1] = false;
@@ -2845,7 +3183,10 @@ io.on("connection", (socket) => {
   });
 
   socket.on("react", (emoji) => {
-    if (typeof emoji !== "string" || !REACTIONS.includes(emoji)) return;
+    if (typeof emoji !== "string") return;
+    const reactor = liveRoom(socket);
+    const mineExtra = reactor?.room.players[reactor.seat]?.extraReactions || [];
+    if (!REACTIONS.includes(emoji) && !mineExtra.includes(emoji)) return;
     if (limited(`${socket.id}:react`, 12, 10_000)) return;
     const found = liveRoom(socket);
     if (!found || found.room.game?.status !== "playing") return;
@@ -3175,8 +3516,7 @@ socket.on("move", (move, ack) => {
       scoreLimit: 10,
       theme: "classic",
       closeMode: "auto",
-      p1Color: "blue",
-      p2Color: "red",
+      ...basePens(),
       p1Name: host.name,
       p2Name: guest.name,
     });
@@ -3273,16 +3613,101 @@ function attach(socket, room, seat, id) {
   loadSeatPhoto(room, seat);
 }
 
-/** Photo du joueur prise sur son compte quand la page ne l'a pas (encore) envoyée : chaque case montre sa photo. */
+/**
+ * À l'arrivée d'un joueur : sa photo de compte (si la page ne l'a pas envoyée) et son équipement de boutique
+ * (cadre, badge, titre, couleur de stylo, réactions en plus). Une seule lecture par place.
+ */
 function loadSeatPhoto(room, seat) {
   const player = room.players[seat];
-  if (!player || player.photo || !isUuid(player.id) || !dbReady()) return;
-  readProfile(player.id).then((profile) => {
+  if (!player || player.lookLoaded || !isUuid(player.id) || !dbReady()) return;
+  player.lookLoaded = true;
+  Promise.all([readProfile(player.id), lookOf(player.id)]).then(([profile, gear]) => {
+    if (room.players[seat] !== player) return;
     const photo = typeof profile?.photo === "string" && PHOTO_URL.test(profile.photo) ? profile.photo : "";
-    if (!photo || room.players[seat] !== player || player.photo) return;
-    player.photo = photo;
+    if (photo && !player.photo) player.photo = photo;
+    dressPlayer(player, gear);
+    keepLook(player.id, player.look);
+    if (!room.game) applyShopPen(room, seat);
     if (rooms.get(room.code) === room) emitState(room, { type: "photo" });
   }).catch(() => {});
+}
+
+/** Ce que le joueur possède et a équipé, gardé sur sa place dans la salle. */
+function dressPlayer(player, gear) {
+  const cosmetics = gear?.cosmetics || {};
+  const owned = new Set(gear?.owned || []);
+  player.look = publicLook(Object.fromEntries(Object.entries(cosmetics).filter(([, id]) => owned.has(id))));
+  const pen = shopItem(cosmetics.pen);
+  player.shopPen = pen?.kind === "pen" && owned.has(pen.id) ? pen.pen : "";
+  player.extraReactions = [...owned].flatMap((id) => shopItem(id)?.reactions || []);
+}
+
+/**
+ * Couleur achetée : le joueur la prend dans sa salle avant le début de la partie.
+ * Si l'autre a une couleur trop proche, il reprend une couleur de base bien différente ;
+ * si l'autre a aussi une couleur achetée trop proche, c'est celui qui a créé la salle qui garde la sienne.
+ */
+function applyShopPen(room, seat) {
+  const me = room.players[seat];
+  const other = room.players[1 - seat];
+  const mine = me?.shopPen;
+  if (!mine || !COLORS[mine]) return;
+  if (other && pensTooClose(COLORS[mine], COLORS[other.color])) {
+    const otherBought = Boolean(other.shopPen) && other.color === other.shopPen;
+    if (otherBought && seat !== 0) return;
+    const safe = BASE_PENS.filter((color) => !pensTooClose(COLORS[mine], COLORS[color]));
+    if (!safe.length) return;
+    other.color = safe[Math.floor(Math.random() * safe.length)];
+    room.settings = { ...room.settings, [seat === 0 ? "p2Color" : "p1Color"]: other.color };
+  }
+  me.color = mine;
+  room.settings = { ...room.settings, [seat === 0 ? "p1Color" : "p2Color"]: mine };
+}
+
+/** Une couleur de base pour celui qui arrive, différente et pas trop proche de celle déjà prise. */
+function baseFor(taken) {
+  const safe = BASE_PENS.filter((color) => color !== taken && !pensTooClose(COLORS[taken], COLORS[color]));
+  return safe.length ? safe[Math.floor(Math.random() * safe.length)] : otherBasePen(taken);
+}
+
+/** L'équipement visible de chaque compte (pour « Trouver une personne »), gardé pour les comptes récents. */
+const lookCache = new Map();
+const LOOK_CACHE_MAX = 3000;
+
+function keepLook(id, look) {
+  if (!lookCache.has(id) && lookCache.size >= LOOK_CACHE_MAX) lookCache.delete(lookCache.keys().next().value);
+  lookCache.set(id, look);
+}
+
+/** Après un achat ou un changement d'équipement : mise à jour partout où le joueur apparaît. */
+function refreshLook(playerId) {
+  lookOf(playerId).then((gear) => {
+    const probe = {};
+    dressPlayer(probe, gear);
+    keepLook(playerId, probe.look);
+    for (const room of rooms.values()) {
+      const seat = room.players.findIndex((player) => player?.id === playerId);
+      if (seat < 0) continue;
+      dressPlayer(room.players[seat], gear);
+      if (!room.game) applyShopPen(room, seat);
+      emitState(room, { type: "photo" });
+    }
+    broadcastFindSoon();
+  }).catch(() => {});
+}
+
+function lookOfAccount(id) {
+  if (!isUuid(id) || !dbReady()) return null;
+  if (!lookCache.has(id)) {
+    keepLook(id, null);
+    lookOf(id).then((gear) => {
+      const probe = {};
+      dressPlayer(probe, gear);
+      keepLook(id, probe.look);
+      broadcastFindSoon();
+    }).catch(() => lookCache.delete(id));
+  }
+  return lookCache.get(id);
 }
 
 /** Un joueur est arrivé à son match : on le retient, et on prévient l'autre s'il n'est pas encore là. */
