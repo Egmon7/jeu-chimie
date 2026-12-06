@@ -1483,8 +1483,13 @@ function refreshHud() {
   $("pause-btn").hidden = app.mode === "online" || watching;
   $("restart-btn").hidden = watching;
   $("abandon-btn").hidden = watching;
+  // Partie finie : on ne peut plus abandonner, le bouton sert à quitter la partie.
+  $("abandon-btn").textContent = game.status === "playing" ? "Abandonner" : "Quitter la partie";
   $("watch-leave-btn").hidden = !watching;
-  $("reactions").hidden = watching;
+  // Les spectateurs réagissent et écrivent aussi : ça sort en haut au milieu de la feuille, chez les spectateurs et les joueurs.
+  $("reactions").hidden = false;
+  $("fan-chat").hidden = !watching;
+  document.querySelector(".board-column")?.classList.toggle("is-watching", watching);
   paintChatMate();
   const chatBtn = $("chat-open");
   if (chatBtn) chatBtn.hidden = app.mode === "solo" || watching;
@@ -1593,6 +1598,84 @@ function showReaction(emoji, seat) {
   node.addEventListener("animationend", () => node.remove());
 }
 
+/**
+ * Direct : réactions et messages des spectateurs, en haut au milieu de la feuille, les uns sous les autres.
+ * Les spectateurs et les deux joueurs les voient. Au plus 4 à la fois : le plus ancien part.
+ */
+function fanFeed() {
+  const layer = $("reaction-stage");
+  const view = document.querySelector(".board-stage");
+  const sheet = document.querySelector(".board-wrap");
+  if (!layer || !view || !sheet) return null;
+  const viewBox = view.getBoundingClientRect();
+  const sheetBox = sheet.getBoundingClientRect();
+  const layerBox = layer.getBoundingClientRect();
+  const left = Math.max(viewBox.left, sheetBox.left);
+  const right = Math.min(viewBox.right, sheetBox.right);
+  const top = Math.max(viewBox.top, sheetBox.top);
+  if (right - left < 60) return null;
+  let feed = layer.querySelector(".fan-feed");
+  if (!feed) {
+    feed = document.createElement("div");
+    feed.className = "fan-feed";
+    layer.appendChild(feed);
+  }
+  feed.style.left = `${(left + right) / 2 - layerBox.left}px`;
+  feed.style.top = `${top - layerBox.top + 8}px`;
+  while (feed.children.length >= 4) feed.firstElementChild.remove();
+  return feed;
+}
+
+function fanItem(kind, name) {
+  const item = document.createElement("div");
+  item.className = `fan-item ${kind}`;
+  item.addEventListener("animationend", () => item.remove());
+  const who = document.createElement("span");
+  who.className = "fan-name";
+  who.textContent = String(name || "Spectateur").slice(0, 24);
+  return { item, who };
+}
+
+/** Réaction d'un spectateur : l'icône et son nom, même durée que les autres réactions (2 s). */
+function showFanReaction(emoji, name) {
+  if (!ALL_REACTIONS.has(emoji)) return;
+  const feed = fanFeed();
+  if (!feed) return;
+  const { item, who } = fanItem("is-react", name);
+  const icon = document.createElement("span");
+  icon.className = "fan-emoji";
+  if (reactionIcon(emoji)) icon.innerHTML = reactionIcon(emoji, "sheet-react-icon");
+  else icon.textContent = emoji;
+  item.append(icon, who);
+  feed.appendChild(item);
+}
+
+/** Message d'un spectateur : « Nom  texte », discret, 5 s puis il s'efface. */
+function showFanMessage(text, name) {
+  const body = String(text || "").trim().slice(0, 80);
+  if (!body) return;
+  const feed = fanFeed();
+  if (!feed) return;
+  const { item, who } = fanItem("is-msg", name);
+  const line = document.createElement("span");
+  line.className = "fan-text";
+  line.textContent = body;
+  item.append(who, line);
+  feed.appendChild(item);
+}
+
+function sendFanMessage() {
+  const input = $("fan-chat-input");
+  const text = input.value.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!text || app.mode !== "watch" || !app.watching || app.game?.status !== "playing") return;
+  const now = Date.now();
+  if (now - (app.lastFanChatAt || 0) < 1500) return;
+  app.lastFanChatAt = now;
+  input.value = "";
+  showFanMessage(text, "Toi");
+  if (app.socket?.connected) app.socket.emit("fan-chat", text);
+}
+
 function sendReaction(emoji, button) {
   if (!myReactions().includes(emoji) || !app.game || app.game.status !== "playing") return;
   const now = Date.now();
@@ -1602,6 +1685,11 @@ function sendReaction(emoji, button) {
     button.classList.remove("pop");
     void button.offsetWidth;
     button.classList.add("pop");
+  }
+  if (app.mode === "watch") {
+    showFanReaction(emoji, "Toi");
+    if (app.socket?.connected && app.watching) app.socket.emit("fan-react", emoji);
+    return;
   }
   const seat = app.mode === "online" ? app.seat : app.mode === "local" && app.game.current === 1 ? 1 : 0;
   showReaction(emoji, seat);
@@ -3293,6 +3381,17 @@ function ensureSocket() {
     if (app.ignoreOnline || !msg || msg.code !== app.roomCode) return;
     if (msg.seat === app.seat) return;
     showReaction(msg.emoji, msg.seat);
+  });
+  // Réactions et messages des spectateurs : chez ceux qui regardent ce direct et chez les deux joueurs du match.
+  const watchingThis = (msg) => Boolean(msg && (
+    (app.mode === "watch" && msg.match && msg.match === app.watching)
+    || (app.mode === "online" && !app.ignoreOnline && msg.code && msg.code === app.roomCode)
+  ));
+  app.socket.on("fan-react", (msg) => {
+    if (watchingThis(msg)) showFanReaction(msg.emoji, msg.name);
+  });
+  app.socket.on("fan-chat", (msg) => {
+    if (watchingThis(msg)) showFanMessage(msg.text, msg.name);
   });
   app.socket.on("chat", (msg) => {
     if (!msg || msg.code !== app.roomCode || msg.seat === app.seat) return;
@@ -6866,6 +6965,10 @@ function bind() {
       if (button) sendReaction(button.dataset.react, button);
     });
   }
+  $("fan-chat")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendFanMessage();
+  });
   $("app-dialog").addEventListener("click", (event) => {
     if (event.target === $("app-dialog")) $("app-dialog").hidden = true;
   });
@@ -7183,7 +7286,14 @@ function bind() {
   });
   $("abandon-btn").addEventListener("click", () => {
     closeGameMenu();
-    if (app.game?.status === "playing") confirmAbandon();
+    if (app.game?.status === "playing") {
+      confirmAbandon();
+      return;
+    }
+    // Partie finie (ou plus de partie) : avant, rien ne se passait et on restait bloqué sur la feuille.
+    hideOverlay();
+    if (app.mode === "online" && app.tourneyMatch) backToTourney();
+    else goHome();
   });
   $("restart-btn").addEventListener("click", () => {
     closeGameMenu();

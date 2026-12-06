@@ -403,6 +403,80 @@ body[data-page="play"] #screen-game {
   filter: drop-shadow(0 1px 0 #fff) drop-shadow(0 6px 8px rgba(0, 0, 0, 0.18));
   animation: sheet-react 2s ease forwards;
 }
+/* Direct : réactions et messages des spectateurs, en haut au milieu de la feuille, les uns sous les autres. */
+.fan-feed {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  translate: -50% 0;
+  max-width: min(86%, 26rem);
+  pointer-events: none;
+}
+.fan-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: 0.8rem/1.25 var(--font);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+}
+.fan-item.is-react { animation: sheet-react 2s ease forwards; }
+.fan-item.is-msg {
+  padding: 5px 12px;
+  border-radius: 14px;
+  opacity: 0.94;
+  animation: fan-msg 5s ease forwards;
+}
+.fan-emoji {
+  font-size: 1.5rem;
+  line-height: 1;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+}
+.fan-name { font-weight: 700; white-space: nowrap; }
+.fan-text {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+@keyframes fan-msg {
+  0% { transform: translateY(-6px); opacity: 0; }
+  8% { transform: none; opacity: 0.94; }
+  86% { opacity: 0.94; }
+  100% { opacity: 0; }
+}
+/* Barre de message du spectateur, en bas ; les boutons du bas remontent au-dessus d'elle. */
+.fan-chat {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: min(100%, 30rem);
+  margin: 6px auto 4px;
+  padding: 0 8px;
+}
+.fan-chat[hidden] { display: none; }
+.fan-chat input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+.board-column.is-watching .match-chat,
+.board-column.is-watching .sheet-zoom { bottom: 54px; }
 @keyframes sheet-react {
   0% { transform: scale(0.45); opacity: 0; }
   14% { transform: scale(1.12); opacity: 1; }

@@ -1203,7 +1203,6 @@ export async function joinTourney(code, playerId) {
     );
     const tourney = rows[0];
     if (!tourney) return { error: "unknown" };
-    if (tourney.official && tourney.creator_id === playerId) return { error: "organizer" };
     const { rows: mine } = await client.query(
       "SELECT 1 FROM tournament_players WHERE tournament_id = $1 AND player_id = $2",
       [tourney.id, playerId],
@@ -1236,11 +1235,13 @@ export async function deleteFriendTourney(code, playerId) {
 
 export async function leaveTourney(code, playerId) {
   return inTransaction(async (client) => {
-    const { rows } = await client.query("SELECT id, creator_id, status FROM tournaments WHERE code = $1 FOR UPDATE", [code]);
+    const { rows } = await client.query("SELECT id, creator_id, status, official FROM tournaments WHERE code = $1 FOR UPDATE", [code]);
     const tourney = rows[0];
     if (!tourney) return { error: "unknown" };
     if (tourney.status !== "waiting") return { error: "started" };
-    if (tourney.creator_id === playerId) {
+    // Tournoi entre amis : si le créateur part, le tournoi est annulé.
+    // Tournoi officiel : l'administrateur qui s'est inscrit comme joueur libère seulement sa place.
+    if (!tourney.official && tourney.creator_id === playerId) {
       await client.query("UPDATE tournaments SET status = 'cancelled', finished_at = now() WHERE id = $1", [tourney.id]);
       return { ok: true, cancelled: true };
     }

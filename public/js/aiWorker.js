@@ -1,4 +1,4 @@
-// Le robot réfléchit ici, à côté de l'affichage : l'écran du jeu reste fluide pendant son calcul.
+// Le robot réfléchit 
 import { chooseMove } from "./ai.js";
 
 self.onmessage = (event) => {

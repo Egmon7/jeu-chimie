@@ -15,20 +15,14 @@ export const V1_PROFILE = {
   expert: { depth: 4, window: 8, reply: 6, fork: 4, chain: 6, ms: 320, max: 800 },
 };
 
-/**
- * Robot v2. Les joueurs battaient l'ancien Difficile 83 % du temps et l'ancien Expert 90 % :
- * - Facile = l'ancien Difficile, Moyen = l'ancien Expert ;
- * - Difficile et Expert jouent la v2 (« Très difficile » est retiré), qui applique ce que l'apprentissage a montré :
- *   ne pas laisser de maison à l'autre (83 parties perdues sur 99 viennent de là) et chercher les doubles
- *   menaces. Mesuré en Expert sur 12×12 : 13 victoires v2, 6 v1, 5 nuls (24 parties).
- */
+
 const PROFILE = {
   easy: { ...V1_PROFILE.hard },
   medium: { ...V1_PROFILE.expert, deep: true },
   hard: { depth: 3, window: 8, reply: 5, fork: 3, chain: 4, ms: 200, max: 500, v2: true, forkMs: 400 },
   expert: { depth: 4, window: 10, reply: 7, fork: 5, chain: 6, ms: 450, max: 1200, v2: true, deep: true, forkMs: 600 },
 };
-// « Très difficile » est retiré : une ancienne partie à ce niveau joue comme l'Expert.
+
 PROFILE.veryhard = PROFILE.expert;
 
 function prefer(game, a, b) {
@@ -95,7 +89,7 @@ function winningMoves(game, player) {
   return found;
 }
 
-/** Les coups qui fermeraient une maison pour ce joueur (sert aussi à l’analyse des parties gardées). */
+/** Les coups qui fermeraient une maison pour ce joueur  */
 export function closingMoves(game, player) {
   return winningMoves(game, player);
 }

@@ -1011,7 +1011,6 @@ const TOURNEY_ERRORS = {
   active: [409, "Tu es déjà dans un autre tournoi."],
   creator: [403, "Seul le créateur peut lancer le tournoi."],
   missing: [409, "Il faut que toutes les places soient prises."],
-  organizer: [409, "Tu organises ce tournoi : tu ne peux pas y jouer."],
   notCreator: [403, "Seul le créateur peut supprimer ce tournoi."],
   early: [409, `La validation de présence ouvre ${OFFICIAL_OPEN_MINUTES} minutes avant le début.`],
   running: [409, "Ce tournoi est en cours : attends la fin pour le supprimer."],
@@ -3441,6 +3440,9 @@ socket.on("move", (move, ack) => {
     const profile = socket.data.account ? await readProfile(socket.data.account).catch(() => null) : null;
     socket.data.watchName = cleanName(profile?.name || presence.get(socket.id)?.name, "Spectateur");
     socket.data.watchPhoto = typeof profile?.photo === "string" && profile.photo.startsWith("https://res.cloudinary.com/ka4h4lpk/") ? profile.photo : "";
+    // Réactions achetées : le spectateur peut aussi s'en servir pendant le direct.
+    const gear = socket.data.account ? await lookOf(socket.data.account).catch(() => null) : null;
+    socket.data.fanExtra = [...new Set(gear?.owned || [])].flatMap((id) => shopItem(id)?.reactions || []);
     socket.data.watching = room.code;
     socket.join(channel);
     ack?.({ ok: true, state: watchSnapshot(room) });
@@ -3448,6 +3450,47 @@ socket.on("move", (move, ack) => {
     } catch {
       ack?.({ ok: false, error: "Impossible d’ouvrir le direct." });
     }
+  });
+
+  /**
+   * Envoie aux deux joueurs (avec le code de leur salle) et aux autres spectateurs (avec le match seulement :
+   * le code de la salle privée ne doit pas leur parvenir).
+   */
+  function fanSend(room, event, payload) {
+    socket.to(room.code).emit(event, { ...payload, code: room.code });
+    socket.to(watchChannel(room.code)).emit(event, { ...payload, match: room.matchId || "" });
+  }
+
+  /** Le direct que ce spectateur regarde, s'il est en cours. */
+  function fanRoom() {
+    const room = socket.data.watching ? rooms.get(socket.data.watching) : null;
+    return room && room.game?.status === "playing" ? room : null;
+  }
+
+  /** Réaction d'un spectateur : les joueurs et les autres spectateurs la voient en haut de la feuille, avec son nom. */
+  socket.on("fan-react", (emoji) => {
+    if (typeof emoji !== "string") return;
+    const room = fanRoom();
+    if (!room) return;
+    if (!REACTIONS.includes(emoji) && !(socket.data.fanExtra || []).includes(emoji)) return;
+    // Par spectateur, puis par match : une foule de fans ne noie pas la feuille.
+    if (limited(`${socket.id}:fan-react`, 6, 10_000)) return;
+    if (limited(`${room.code}:fan-react`, 12, 4_000)) return;
+    const name = socket.data.watchName || "Spectateur";
+    fanSend(room, "fan-react", { emoji, name });
+  });
+
+  /** Message court d'un spectateur, au même endroit que les réactions, chez les joueurs et les autres spectateurs. */
+  socket.on("fan-chat", (text) => {
+    if (typeof text !== "string") return;
+    const room = fanRoom();
+    if (!room) return;
+    const body = text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!body) return;
+    if (limited(`${socket.id}:fan-chat`, 4, 15_000)) return;
+    if (limited(`${room.code}:fan-chat`, 10, 5_000)) return;
+    const name = socket.data.watchName || "Spectateur";
+    fanSend(room, "fan-chat", { text: body, name });
   });
 
   socket.on("unwatch", () => {
