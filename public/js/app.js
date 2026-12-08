@@ -13,6 +13,7 @@ import {
   createGame,
   formatClock,
   legalMoves,
+  skipTurn,
   moveInfo,
   normalizeSettings,
   sheetHouseCap,
@@ -145,7 +146,7 @@ function show(id, historyMode = "push") {
     closePushDialog();
   }
   if (id === "screen-home" || id === "screen-modes") window.setTimeout(maybeAskPush, 1200);
-  applyTheme(id === "screen-game" ? app.prefs.theme : "classic");
+  applyTheme("classic");
   if (id === "screen-game") {
     const wrap = document.querySelector(".board-wrap");
     if (app.game && wrap) {
@@ -158,6 +159,7 @@ function show(id, historyMode = "push") {
     });
   }
   if (id !== "screen-game" && app.watching) stopWatching();
+  if (id !== "screen-game") fanClear();
   if (id !== "screen-game") {
     const chatBtn = $("chat-open");
     cancelVoice();
@@ -252,11 +254,13 @@ function setGroup(field, value) {
   }
 }
 
+/** Une seule feuille (le format « Cahier ») et un seul thème : la création de partie n'en propose plus d'autres. */
+const SHEET = { rows: 32, cols: 24 };
+/** Temps de réflexion par coup, comme en tournoi : à 0, la main passe à l'autre. */
+const TURN_SECONDS = 20;
+
 function readSettingsFromForm() {
-  const size = document.querySelector('[data-field="size"] [aria-pressed="true"]');
-  const custom = size?.dataset.value === "custom";
-  const rows = custom ? Number($("rows").value) : Number(size?.dataset.rows);
-  const cols = custom ? Number($("cols").value) : Number(size?.dataset.cols);
+  const { rows, cols } = SHEET;
   const scoreMode = readGroup("score");
   const scoreLimit = scoreMode === "custom" ? Number($("scoreLimit").value) : Number(scoreMode);
   let opponent = app.formMode;
@@ -275,7 +279,8 @@ function readSettingsFromForm() {
       p1Color: readGroup("p1Color"),
       p2Color: readGroup("p2Color"),
       penStyle: "fine",
-      theme: readGroup("theme"),
+      theme: "classic",
+      turnSeconds: TURN_SECONDS,
       difficulty: readGroup("difficulty"),
       sound: app.prefs.sound,
       closeMode: readGroup("closeMode"),
@@ -287,14 +292,6 @@ function readSettingsFromForm() {
 }
 
 function fillForm(prefs) {
-  const key = `${prefs.rows}-${prefs.cols}`;
-  if (["32-24", "32-18"].includes(key)) setGroup("size", key);
-  else if (["20-17", "16-12"].includes(key)) setGroup("size", "32-24");
-  else {
-    setGroup("size", "custom");
-    $("rows").value = prefs.rows;
-    $("cols").value = prefs.cols;
-  }
   const minutes = prefs.timeMode === "global" ? Math.round((Number(prefs.timeLimit) || 600) / 60) : 0;
   setGroup("minutes", [0, 10, 15, 20].includes(minutes) ? minutes : 10);
   if ([0, 5, 10, 20].includes(Number(prefs.scoreLimit))) setGroup("score", String(prefs.scoreLimit));
@@ -305,7 +302,6 @@ function fillForm(prefs) {
   setGroup("p1Color", prefs.p1Color === "orange" ? "blue" : prefs.p1Color);
   setGroup("p2Color", prefs.p2Color === "orange" ? "red" : prefs.p2Color);
   syncPenColors("p1Color");
-  setGroup("theme", prefs.theme);
   setGroup("difficulty", prefs.difficulty);
   setGroup("closeMode", prefs.closeMode === "hand" ? "hand" : "auto");
   $("p1Name").value = prefs.p1Name || "Joueur 1";
@@ -336,10 +332,7 @@ function syncPenColors(changedField) {
 }
 
 function sheetFromForm() {
-  const size = document.querySelector('[data-field="size"] [aria-pressed="true"]');
-  const custom = size?.dataset.value === "custom";
-  const rows = custom ? Number($("rows").value) : Number(size?.dataset.rows);
-  const cols = custom ? Number($("cols").value) : Number(size?.dataset.cols);
+  const { rows, cols } = SHEET;
   return { rows, cols, cap: sheetHouseCap(rows, cols) };
 }
 
@@ -389,7 +382,6 @@ function foldName(value) {
 }
 
 function syncFormBits() {
-  $("custom-size").hidden = readGroup("size") !== "custom";
   $("score-custom").hidden = readGroup("score") !== "custom";
   syncScoreCap();
   paintWinRule();
@@ -1428,7 +1420,7 @@ function paintMatch() {
     game: app.game,
     colors: app.players.map((player) => COLORS[player.color]),
     penStyle: app.prefs.penStyle,
-    theme: app.prefs.theme,
+    theme: "classic",
   });
   refreshHud();
 }
@@ -1438,7 +1430,7 @@ function refreshHud() {
   if (app.mode === "solo" && game && game.scores[1] > game.scores[0]) app.wasBehind = true;
   app.players.forEach((player, index) => {
     const card = $(`p${index}-card`);
-    card.style.setProperty("--pen", displayColor(player.color, app.prefs.theme));
+    card.style.setProperty("--pen", displayColor(player.color, "classic"));
     $(`p${index}-name`).textContent = player.name;
     const profile = loadProfile();
     let photo = "";
@@ -1599,10 +1591,19 @@ function showReaction(emoji, seat) {
 }
 
 /**
- * Direct : réactions et messages des spectateurs, en haut au milieu de la feuille, les uns sous les autres.
- * Les spectateurs et les deux joueurs les voient. Au plus 4 à la fois : le plus ancien part.
+ * Direct : réactions et messages des spectateurs, en haut au milieu de la feuille, UN À LA FOIS.
+ * Les autres attendent leur tour dans une file courte : s'il y en a beaucoup, ils passent plus vite,
+ * et au-delà de 4 en attente les plus anciens sont laissés de côté. Ce qu'on envoie soi-même passe tout de suite.
+ * Les spectateurs et les deux joueurs les voient.
  */
-function fanFeed() {
+const FAN_WAIT_MAX = 4;
+const FAN_TIME = { react: [2000, 1100], msg: [4000, 2200] };
+function fanState() {
+  if (!app.fanShow) app.fanShow = { queue: [], current: null, timer: 0 };
+  return app.fanShow;
+}
+
+function fanSpot() {
   const layer = $("reaction-stage");
   const view = document.querySelector(".board-stage");
   const sheet = document.querySelector(".board-wrap");
@@ -1622,58 +1623,104 @@ function fanFeed() {
   }
   feed.style.left = `${(left + right) / 2 - layerBox.left}px`;
   feed.style.top = `${top - layerBox.top + 8}px`;
-  while (feed.children.length >= 4) feed.firstElementChild.remove();
   return feed;
 }
 
-function fanItem(kind, name) {
+function fanNode(entry) {
   const item = document.createElement("div");
-  item.className = `fan-item ${kind}`;
-  item.addEventListener("animationend", () => item.remove());
+  item.className = `fan-item ${entry.kind === "react" ? "is-react" : "is-msg"}`;
   const who = document.createElement("span");
   who.className = "fan-name";
-  who.textContent = String(name || "Spectateur").slice(0, 24);
-  return { item, who };
+  who.textContent = String(entry.name || "Spectateur").slice(0, 24);
+  if (entry.kind === "react") {
+    const icon = document.createElement("span");
+    icon.className = "fan-emoji";
+    if (reactionIcon(entry.emoji)) icon.innerHTML = reactionIcon(entry.emoji, "sheet-react-icon");
+    else icon.textContent = entry.emoji;
+    item.append(icon, who);
+  } else {
+    const line = document.createElement("span");
+    line.className = "fan-text";
+    line.textContent = entry.text;
+    item.append(who, line);
+  }
+  return item;
 }
 
-/** Réaction d'un spectateur : l'icône et son nom, même durée que les autres réactions (2 s). */
-function showFanReaction(emoji, name) {
+function fanNext() {
+  const fan = fanState();
+  clearTimeout(fan.timer);
+  fan.current?.remove();
+  fan.current = null;
+  const entry = fan.queue.shift();
+  if (!entry) return;
+  const feed = fanSpot();
+  if (!feed) {
+    fan.queue = [];
+    return;
+  }
+  // Durée normale, ou plus courte quand d'autres attendent.
+  const ms = FAN_TIME[entry.kind][fan.queue.length ? 1 : 0];
+  const item = fanNode(entry);
+  item.style.animationDuration = `${ms}ms`;
+  feed.replaceChildren(item);
+  fan.current = item;
+  fan.timer = window.setTimeout(fanNext, ms);
+}
+
+function fanPush(entry, mine = false) {
+  const fan = fanState();
+  if (mine) {
+    // Mon envoi : affiché tout de suite, à la place de celui en cours.
+    fan.queue.unshift(entry);
+    fanNext();
+    return;
+  }
+  fan.queue.push(entry);
+  while (fan.queue.length > FAN_WAIT_MAX) fan.queue.shift();
+  if (!fan.current) fanNext();
+}
+
+/** On quitte la feuille : la file est vidée. */
+function fanClear() {
+  if (!app.fanShow) return;
+  const fan = fanState();
+  fan.queue = [];
+  fanNext();
+}
+
+/** Réaction d'un spectateur : l'icône et son nom. */
+function showFanReaction(emoji, name, mine = false) {
   if (!ALL_REACTIONS.has(emoji)) return;
-  const feed = fanFeed();
-  if (!feed) return;
-  const { item, who } = fanItem("is-react", name);
-  const icon = document.createElement("span");
-  icon.className = "fan-emoji";
-  if (reactionIcon(emoji)) icon.innerHTML = reactionIcon(emoji, "sheet-react-icon");
-  else icon.textContent = emoji;
-  item.append(icon, who);
-  feed.appendChild(item);
+  fanPush({ kind: "react", emoji, name }, mine);
 }
 
-/** Message d'un spectateur : « Nom  texte », discret, 5 s puis il s'efface. */
-function showFanMessage(text, name) {
+/** Message d'un spectateur : « Nom  texte », discret. */
+function showFanMessage(text, name, mine = false) {
   const body = String(text || "").trim().slice(0, 80);
-  if (!body) return;
-  const feed = fanFeed();
-  if (!feed) return;
-  const { item, who } = fanItem("is-msg", name);
-  const line = document.createElement("span");
-  line.className = "fan-text";
-  line.textContent = body;
-  item.append(who, line);
-  feed.appendChild(item);
+  if (body) fanPush({ kind: "msg", text: body, name }, mine);
+}
+
+/** Réponse du serveur à un envoi de spectateur : on prévient si ça n'est pas parti. */
+function fanAck(res) {
+  if (res?.ok !== false) return;
+  toast(res.wait ? `Doucement : réessaie dans ${res.wait} s.` : res.error || "Pas envoyé. Réessaie.");
 }
 
 function sendFanMessage() {
   const input = $("fan-chat-input");
   const text = input.value.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!text || app.mode !== "watch" || !app.watching || app.game?.status !== "playing") return;
-  const now = Date.now();
-  if (now - (app.lastFanChatAt || 0) < 1500) return;
-  app.lastFanChatAt = now;
+  if (!app.socket?.connected) {
+    toast("Connexion perdue : le message n’est pas parti.");
+    return;
+  }
   input.value = "";
-  showFanMessage(text, "Toi");
-  if (app.socket?.connected) app.socket.emit("fan-chat", text);
+  showFanMessage(text, "Toi", true);
+  app.socket.timeout(6000).emit("fan-chat", text, (err, res) => {
+    if (err) toast("Le message met du temps à partir. Vérifie ta connexion.");
+    else fanAck(res);
+  });
 }
 
 function sendReaction(emoji, button) {
@@ -1687,8 +1734,14 @@ function sendReaction(emoji, button) {
     button.classList.add("pop");
   }
   if (app.mode === "watch") {
-    showFanReaction(emoji, "Toi");
-    if (app.socket?.connected && app.watching) app.socket.emit("fan-react", emoji);
+    if (!app.socket?.connected || !app.watching) {
+      toast("Connexion perdue : la réaction n’est pas partie.");
+      return;
+    }
+    showFanReaction(emoji, "Toi", true);
+    app.socket.timeout(6000).emit("fan-react", emoji, (err, res) => {
+      if (!err) fanAck(res);
+    });
     return;
   }
   const seat = app.mode === "online" ? app.seat : app.mode === "local" && app.game.current === 1 ? 1 : 0;
@@ -1898,8 +1951,21 @@ function canPlay() {
   return true;
 }
 
-function tryMove(move) {
-  if (!canPlay()) return;
+/** C'est à moi de jouer (sans compter les petites attentes d'animation). */
+function myTurnNow() {
+  const game = app.game;
+  if (!game || game.status !== "playing" || app.paused) return false;
+  if (app.mode === "solo") return app.players[game.current]?.kind === "human";
+  return app.mode === "local";
+}
+
+function tryMove(move, tries = 0) {
+  if (!canPlay()) {
+    // Appui pendant l'animation du coup précédent alors que c'est déjà mon tour : on le joue dès la fin
+    // de l'animation au lieu de le perdre (avant, le point « ne passait pas » sans raison visible).
+    if (app.inputLock && myTurnNow() && tries < 25) window.setTimeout(() => tryMove(move, tries + 1), 60);
+    return;
+  }
   if (app.mode === "online") {
     app.inputLock = true;
     clearTimeout(app.moveWatch);
@@ -2085,6 +2151,15 @@ function onTurnTimeout() {
     return;
   }
   app.timeoutQueued = null;
+  // Temps de réflexion (20 s, comme en tournoi) : la main passe à l'autre, sans point posé.
+  if (app.game.settings.turnSeconds > 0) {
+    skipTurn(app.game);
+    toast("Temps écoulé : le tour passe.");
+    refreshHud();
+    saveMatch();
+    if (app.mode === "solo" && app.players[app.game.current]?.kind === "ai") queueAi();
+    return;
+  }
   const moves = legalMoves(app.game);
   if (!moves.length) return;
   playLocal(moves[Math.floor(Math.random() * moves.length)], true);
@@ -3266,7 +3341,10 @@ function showPause() {
 function loop(ts) {
   const dt = app.lastTs ? Math.max(0, ts - app.lastTs) : 0;
   app.lastTs = ts;
-  if (app.game && app.mode !== "online" && app.mode !== "watch" && !app.paused && app.game.status === "playing") {
+  // Une fenêtre couvre la feuille (« Le système ferme », etc.) : on ne peut pas jouer, donc les chronos attendent.
+  // Sinon les 20 s de réflexion fondaient avant même le premier coup.
+  const covered = !$("game-overlay").hidden;
+  if (app.game && app.mode !== "online" && app.mode !== "watch" && !app.paused && !covered && app.game.status === "playing") {
     const clock = tick(app.game, dt);
     if (app.challengeId) app.challengeMs = (app.challengeMs || 0) + dt;
     const verdict = immediateChallengeVerdict();
@@ -3587,7 +3665,7 @@ function onOnlineState(msg) {
   app.prefs = {
     ...app.prefs,
     ...msg.settings,
-    theme: msg.direct ? "classic" : app.prefs.theme,
+    theme: "classic",
     penStyle: app.prefs.penStyle,
     sound: app.prefs.sound,
   };
@@ -3637,11 +3715,14 @@ function onOnlineState(msg) {
     }
     if (event.result?.eaten) popScore(1 - event.result.player);
     if (event.type === "timeout") toast("Temps écoulé : un point a été posé.");
-    app.inputLock = true;
-    window.setTimeout(() => {
-      app.inputLock = false;
-      if (app.game?.status === "finished") finishOnline();
-    }, 240 + (event.result?.completed || 0) * 180);
+    // Le serveur a validé ce coup : la feuille est libre tout de suite. Avant, elle restait bloquée
+    // 0,2 à 1 s pendant l'animation, et un appui rapide après le coup de l'adversaire était perdu.
+    app.inputLock = false;
+    if (app.game?.status === "finished") {
+      window.setTimeout(() => {
+        if (app.game?.status === "finished") finishOnline();
+      }, 240 + (event.result?.completed || 0) * 180);
+    }
     announcePresence();
     return;
   }
@@ -6997,12 +7078,7 @@ function bind() {
       if (field.dataset.field === "p1Color" || field.dataset.field === "p2Color") {
         syncPenColors(field.dataset.field);
       }
-      if (field.dataset.field === "theme") {
-        app.prefs.theme = groupBtn.dataset.value;
-        savePrefs(app.prefs);
-      }
       if (document.getElementById("setup-form") && ! $("screen-setup").hidden) syncFormBits();
-      else if (field.dataset.field === "theme" && !$("screen-game").hidden) applyTheme(app.prefs.theme);
     }
     const tableBtn = event.target.closest("[data-table]");
     if (tableBtn && app.seat === 0 && !app.game) {
@@ -7029,8 +7105,8 @@ function bind() {
     }
   });
 
-  for (const id of ["rows", "cols", "scoreLimit"]) {
-    $(id).addEventListener("input", () => {
+  for (const id of ["scoreLimit"]) {
+    $(id)?.addEventListener("input", () => {
       if (!$("screen-setup") || $("screen-setup").hidden) return;
       syncFormBits();
     });
@@ -7439,7 +7515,7 @@ function bind() {
     show(SCREEN_BY_PAGE[page] || "screen-home", "skip");
   });
 
-  applyTheme($("screen-game").hidden ? "classic" : app.prefs.theme);
+  applyTheme("classic");
   app.sounds.enabled = false;
   $("auth-form").addEventListener("submit", submitAuth);
   $("auth-known").addEventListener("click", alreadyAccount);

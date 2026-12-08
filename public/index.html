@@ -399,20 +399,6 @@
           </div>
         </fieldset>
 
-        <fieldset>
-          <legend>Taille du papier</legend>
-          <div class="choices" data-field="size">
-            <button type="button" data-value="32-24" data-rows="32" data-cols="24" aria-pressed="true">Cahier<small>24 × 32</small></button>
-            <button type="button" data-value="32-18" data-rows="32" data-cols="18">Cahier long<small>18 × 32</small></button>
-            <button type="button" data-value="custom" data-rows="0" data-cols="0">Libre<small>2 à 32</small></button>
-          </div>
-          <p class="score-cap">Les chiffres comptent les cases : largeur × hauteur.</p>
-          <div id="custom-size" class="inline-fields" hidden>
-            <label>Largeur <input id="cols" type="number" min="2" max="32" value="6"></label>
-            <label>Hauteur <input id="rows" type="number" min="2" max="32" value="6"></label>
-          </div>
-        </fieldset>
-
         <fieldset data-show="custom" hidden>
           <legend>Adversaire</legend>
           <div class="choices" data-field="opponent">
@@ -443,14 +429,6 @@
           <label id="score-custom" hidden>Premier à <input id="scoreLimit" type="number" min="1" max="42" value="15"> maisons</label>
           <p class="score-cap" id="score-cap"></p>
           <p class="win-rule" id="win-rule" aria-live="polite"></p>
-        </fieldset>
-
-        <fieldset>
-          <legend>Thème</legend>
-          <div class="choices" data-field="theme">
-            <button type="button" data-value="classic" aria-pressed="true">Cahier</button>
-            <button type="button" data-value="light">Clair</button>
-          </div>
         </fieldset>
 
         <fieldset data-show="solo custom">

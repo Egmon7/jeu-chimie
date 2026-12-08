@@ -304,12 +304,17 @@ export class BoardView {
       return;
     }
     if (event.type === "pointerdown") {
+      // Un nouveau doigt « principal » : aucun autre n'est posé. On oublie un doigt resté compté par erreur
+      // (sinon tous les appuis suivants passaient pour un zoom à deux doigts et étaient ignorés).
+      if (event.isPrimary) this.pointers.clear();
       this.pointers.add(event.pointerId);
       if (this.pointers.size > 1) {
         this.press = null;
         return;
       }
-      this.press = hit && this.canPlay()
+      // On retient l'appui même si le coup n'est pas encore permis (animation du coup adverse) :
+      // c'est au lever du doigt que le jeu décide, pas à la pose.
+      this.press = hit
         ? {
           id: event.pointerId,
           x: event.clientX,

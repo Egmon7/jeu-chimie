@@ -2047,10 +2047,13 @@ function matchNote(seat, names, scores, winner, reason) {
   };
 }
 
+/** Temps de réflexion par coup dans les parties en ligne, comme en tournoi. */
+const TURN_SECONDS = 20;
+
 const TOURNEY_RULES = {
-  quarter: { timeMode: "global", timeLimit: 600, turnSeconds: 20, suddenDeath: true, scoreLimit: 0 },
-  semi: { timeMode: "global", timeLimit: 600, turnSeconds: 20, suddenDeath: true, scoreLimit: 0 },
-  final: { timeMode: "global", timeLimit: 900, turnSeconds: 20, suddenDeath: true, scoreLimit: 0 },
+  quarter: { timeMode: "global", timeLimit: 600, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
+  semi: { timeMode: "global", timeLimit: 600, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
+  final: { timeMode: "global", timeLimit: 900, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
 };
 
 function durationText(ms) {
@@ -3072,7 +3075,17 @@ io.on("connection", (socket) => {
     if (createBlocked(socket)) return ack?.({ ok: false, error: "Trop de salles créées." });
     // Règle unique : si tu encercles, tu rejoues.
     // Stylos tirés au hasard (bleu, rouge, noir), quoi que la page envoie.
-    const settings = normalizeSettings({ ...payload.settings, ...basePens(), extraTurn: true, p1Name: payload.name });
+    // Même feuille et même thème pour tous, et 20 s de réflexion par coup comme en tournoi, quoi que la page envoie.
+    const settings = normalizeSettings({
+      ...payload.settings,
+      ...basePens(),
+      extraTurn: true,
+      p1Name: payload.name,
+      rows: 32,
+      cols: 24,
+      theme: "classic",
+      turnSeconds: TURN_SECONDS,
+    });
     const code = makeRoomCode(rooms);
     const room = {
       code,
@@ -3461,6 +3474,13 @@ socket.on("move", (move, ack) => {
     socket.to(watchChannel(room.code)).emit(event, { ...payload, match: room.matchId || "" });
   }
 
+  /** Limite d'envoi : 0 si c'est permis (et compté), sinon le nombre de secondes à attendre. */
+  function fanLimit(key, max, windowMs) {
+    if (!limited(key, max, windowMs)) return 0;
+    const first = hits.get(key)?.[0] || Date.now();
+    return Math.max(1, Math.ceil((first + windowMs - Date.now()) / 1000));
+  }
+
   /** Le direct que ce spectateur regarde, s'il est en cours. */
   function fanRoom() {
     const room = socket.data.watching ? rooms.get(socket.data.watching) : null;
@@ -3468,29 +3488,35 @@ socket.on("move", (move, ack) => {
   }
 
   /** Réaction d'un spectateur : les joueurs et les autres spectateurs la voient en haut de la feuille, avec son nom. */
-  socket.on("fan-react", (emoji) => {
-    if (typeof emoji !== "string") return;
+  socket.on("fan-react", (emoji, ack) => {
+    const reply = typeof ack === "function" ? ack : () => {};
+    if (typeof emoji !== "string") return reply({ ok: false });
     const room = fanRoom();
-    if (!room) return;
-    if (!REACTIONS.includes(emoji) && !(socket.data.fanExtra || []).includes(emoji)) return;
-    // Par spectateur, puis par match : une foule de fans ne noie pas la feuille.
-    if (limited(`${socket.id}:fan-react`, 6, 10_000)) return;
-    if (limited(`${room.code}:fan-react`, 12, 4_000)) return;
-    const name = socket.data.watchName || "Spectateur";
-    fanSend(room, "fan-react", { emoji, name });
+    if (!room) return reply({ ok: false, error: "Le match n’est plus en cours." });
+    if (!REACTIONS.includes(emoji) && !(socket.data.fanExtra || []).includes(emoji)) return reply({ ok: false });
+    // Par spectateur, puis par match ; le spectateur sait combien de secondes attendre.
+    const mine = fanLimit(`${socket.id}:fan-react`, 6, 10_000);
+    if (mine) return reply({ ok: false, wait: mine });
+    const crowd = fanLimit(`${room.code}:fan-react`, 12, 4_000);
+    if (crowd) return reply({ ok: false, wait: crowd });
+    fanSend(room, "fan-react", { emoji, name: socket.data.watchName || "Spectateur" });
+    reply({ ok: true });
   });
 
   /** Message court d'un spectateur, au même endroit que les réactions, chez les joueurs et les autres spectateurs. */
-  socket.on("fan-chat", (text) => {
-    if (typeof text !== "string") return;
+  socket.on("fan-chat", (text, ack) => {
+    const reply = typeof ack === "function" ? ack : () => {};
+    if (typeof text !== "string") return reply({ ok: false });
     const room = fanRoom();
-    if (!room) return;
+    if (!room) return reply({ ok: false, error: "Le match n’est plus en cours." });
     const body = text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
-    if (!body) return;
-    if (limited(`${socket.id}:fan-chat`, 4, 15_000)) return;
-    if (limited(`${room.code}:fan-chat`, 10, 5_000)) return;
-    const name = socket.data.watchName || "Spectateur";
-    fanSend(room, "fan-chat", { text: body, name });
+    if (!body) return reply({ ok: false });
+    const mine = fanLimit(`${socket.id}:fan-chat`, 4, 15_000);
+    if (mine) return reply({ ok: false, wait: mine });
+    const crowd = fanLimit(`${room.code}:fan-chat`, 10, 5_000);
+    if (crowd) return reply({ ok: false, wait: crowd });
+    fanSend(room, "fan-chat", { text: body, name: socket.data.watchName || "Spectateur" });
+    reply({ ok: true });
   });
 
   socket.on("unwatch", () => {
@@ -3558,6 +3584,7 @@ socket.on("move", (move, ack) => {
       timeLimit: 600,
       scoreLimit: 10,
       theme: "classic",
+      turnSeconds: TURN_SECONDS,
       closeMode: "auto",
       ...basePens(),
       p1Name: host.name,
@@ -3804,7 +3831,8 @@ setInterval(() => {
       const dt = room.clockAt ? Math.max(0, now - room.clockAt) : 200;
       room.clockAt = now;
       const clock = paused.global ? tickTurn(room.game, dt) : tick(room.game, dt);
-      if (clock.timedOut && clock.kind === "turn" && room.tournament) {
+      // Temps de réflexion écoulé (tournoi, ou partie avec les 20 s par coup) : la main passe à l'autre.
+      if (clock.timedOut && clock.kind === "turn" && (room.tournament || room.game.settings?.turnSeconds > 0)) {
         skipTurn(room.game);
         emitState(room, { type: "skip" });
       } else if (clock.timedOut && clock.kind === "golden") {
