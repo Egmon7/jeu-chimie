@@ -2724,6 +2724,9 @@ function rememberPresence(socket, payload) {
     busy,
     activity: activity || (busy ? current?.activity || "" : ""),
     socketId: socket.id,
+    // Gardée en mémoire seulement, pour la liste « En ligne » de l'admin ; jamais écrite en base.
+    ip: current?.ip || publicIp(clientIp(socket.request)) || "",
+    since: current?.since || Date.now(),
   };
   presence.set(socket.id, next);
   noteVisit(socket.data.account || safePlayerId(payload.playerId, ""));
@@ -3015,6 +3018,21 @@ function liveSnapshot() {
     }
   }
   for (const id of online) robot.delete(id);
+  // Liste des personnes connectées pour l'admin : une ligne par personne, avec ses adresses IP.
+  const byId = new Map();
+  for (const item of presence.values()) {
+    if (!item?.id) continue;
+    const entry = byId.get(item.id) || { name: item.name, account: isUuid(item.id), ips: new Set(), tabs: 0, since: item.since || Date.now(), doing: "" };
+    entry.tabs += 1;
+    if (item.ip) entry.ips.add(item.ip);
+    if (item.since && item.since < entry.since) entry.since = item.since;
+    if (online.has(item.id)) entry.doing = "Match en ligne";
+    else if (!entry.doing && item.busy) entry.doing = { robot: "Contre le robot", duo: "Match à deux", local: "Même écran" }[item.activity] || "En partie";
+    byId.set(item.id, entry);
+  }
+  const list = [...byId.values()]
+    .map((entry) => ({ ...entry, ips: [...entry.ips] }))
+    .sort((a, b) => a.since - b.since);
   const robotPlayers = robot.size;
   const onlinePlayers = online.size;
   return {
@@ -3026,6 +3044,7 @@ function liveSnapshot() {
     waitingRooms,
     matches: playingRooms + robotPlayers,
     rooms: rooms.size,
+    people: list,
   };
 }
 

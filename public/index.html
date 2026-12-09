@@ -891,9 +891,19 @@
           </form>
         </div>
         <div class="admin-panel" data-admin-panel="players" hidden>
+          <div class="admin-filters admin-player-tabs" role="tablist">
+            <button type="button" class="is-on" data-player-tab="all" role="tab" aria-selected="true">Joueurs</button>
+            <button type="button" data-player-tab="online" role="tab" aria-selected="false">En ligne <b id="admin-online-count"></b></button>
+          </div>
+          <div id="admin-online-view" hidden>
+            <p class="admin-count" id="admin-online-note"></p>
+            <div id="admin-online" class="admin-online"></div>
+          </div>
+          <div id="admin-all-view">
           <input id="admin-player-search" class="admin-search" type="search" autocomplete="off" placeholder="Chercher un nom ou un e-mail" aria-label="Chercher un joueur">
           <p class="admin-count" id="admin-player-count"></p>
           <div id="admin-players" class="admin-scroll"></div>
+          </div>
         </div>
         <div class="admin-panel" data-admin-panel="tourneys" hidden>
           <h2>Publier un tournoi officiel</h2>

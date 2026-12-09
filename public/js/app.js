@@ -4623,6 +4623,39 @@ function renderAdminPlayers(players) {
   requestAnimationFrame(() => fitAdminPlayers());
 }
 
+let adminPlayerTab = "all";
+
+function setAdminPlayerTab(tab) {
+  adminPlayerTab = tab === "online" ? "online" : "all";
+  document.querySelectorAll("[data-player-tab]").forEach((button) => {
+    const on = button.dataset.playerTab === adminPlayerTab;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-selected", String(on));
+  });
+  $("admin-online-view").hidden = adminPlayerTab !== "online";
+  $("admin-all-view").hidden = adminPlayerTab !== "all";
+  requestAnimationFrame(() => fitAdminPlayers());
+}
+
+/** Personnes connectées en ce moment, avec leur adresse IP (lue par le serveur, jamais enregistrée). */
+function renderAdminOnline(live) {
+  const people = Array.isArray(live?.people) ? live.people : [];
+  $("admin-online-count").textContent = people.length ? `(${people.length})` : "";
+  $("admin-online-note").textContent = people.length
+    ? `${people.length} personne${people.length > 1 ? "s" : ""} connectée${people.length > 1 ? "s" : ""} · mis à jour toutes les 15 s`
+    : "";
+  $("admin-online").innerHTML = people.length
+    ? people.map((person) => {
+      const ips = person.ips?.length ? person.ips.join(" · ") : "IP inconnue";
+      const since = new Date(person.since).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      const bits = [person.account ? "Compte" : "Invité", `depuis ${since}`];
+      if (person.tabs > 1) bits.push(`${person.tabs} onglets`);
+      if (person.doing) bits.push(person.doing);
+      return `<article class="admin-online-row"><div><strong>${esc(person.name || "Sans nom")}</strong><span>${esc(bits.join(" · "))}</span></div><code>${esc(ips)}</code></article>`;
+    }).join("")
+    : `<p class="empty">Personne n’est connecté en ce moment.</p>`;
+}
+
 /** Liste des joueurs : 5 noms visibles, puis on fait défiler. */
 function fitAdminPlayers() {
   const box = $("admin-players");
@@ -4832,6 +4865,7 @@ function renderAdmin(data) {
   adminBars($("admin-chart-games"), days, "games", "parties");
   adminBars($("admin-chart-online"), days, "online", "en ligne");
   renderAdminPlayers(data.players || []);
+  renderAdminOnline(data.live);
   renderAdminTourneys(data.tourneys || []);
   const notes = $("admin-messages");
   notes.innerHTML = (data.notes || []).length
@@ -7580,6 +7614,9 @@ function bind() {
     else goHome();
   });
   $("admin-player-search").addEventListener("input", () => renderAdminPlayers(adminData?.players || []));
+  document.querySelectorAll("[data-player-tab]").forEach((button) => {
+    button.addEventListener("click", () => setAdminPlayerTab(button.dataset.playerTab));
+  });
   $("admin-bracket-close").addEventListener("click", () => {
     $("admin-bracket-dialog").hidden = true;
     adminBracketCode = "";
