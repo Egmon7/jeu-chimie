@@ -1,4 +1,4 @@
-import { applyMove, closeByHand, createGame, enclosures, legalMoves, moveInfo, normalizeSettings, sheetHouseCap, tick } from "../public/js/engine.js";
+import { applyMove, closeByHand, createGame, enclosures, legalMoves, moveInfo, normalizeSettings, sheetHouseCap, sheetPointCap, tick } from "../public/js/engine.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -90,6 +90,17 @@ const twoKids = applyMove(counted, { r: 2, c: 3 });
 assert(twoKids.completed === 1 && counted.scores[0] === 2, "en mode points, deux enfants valent 2 points");
 assert(counted.houseCount[0] === 1, "le compteur de maisons reste à 1");
 assert(crowded.houseCount[0] === 1, "en mode maisons, le compteur suit le score");
+
+assert(normalizeSettings({ rows: 32, cols: 24, scoreMode: "points", scoreLimit: 150 }).scoreLimit === 150, "en mode points, l'objectif n'est pas plafonné au nombre de maisons");
+assert(normalizeSettings({ rows: 32, cols: 24, scoreMode: "points", scoreLimit: 500 }).scoreLimit === sheetPointCap(32, 24), "en mode points, l'objectif est plafonné aux points de la feuille");
+assert(normalizeSettings({ rows: 32, cols: 24, scoreLimit: 150 }).scoreLimit === sheetHouseCap(32, 24), "en mode maisons, le plafond reste le nombre de maisons");
+const pointsGoal = createGame({ rows: 3, cols: 3, extraTurn: false, timeMode: "none", scoreMode: "points", scoreLimit: 2 });
+pointsGoal.dots[1][1] = 1;
+pointsGoal.dots[1][2] = 1;
+for (const [r, c] of wall.slice(0, -1)) pointsGoal.dots[r][c] = 0;
+pointsGoal.current = 0;
+applyMove(pointsGoal, { r: 2, c: 3 });
+assert(pointsGoal.status === "finished" && pointsGoal.reason === "score", "en mode points, la partie s'arrête à l'objectif");
 
 /** Le joueur 0 ferme une maison de deux enfants, puis le joueur 1 la mange en faisant le tour de la feuille. */
 function eatBigHouse(scoreMode) {

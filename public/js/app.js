@@ -16,7 +16,7 @@ import {
   skipTurn,
   moveInfo,
   normalizeSettings,
-  sheetHouseCap,
+  sheetScoreCap,
   tick,
   COLORS,
   REACTIONS,
@@ -335,13 +335,14 @@ function syncPenColors(changedField) {
 
 function sheetFromForm() {
   const { rows, cols } = SHEET;
-  return { rows, cols, cap: sheetHouseCap(rows, cols) };
+  const mode = readGroup("scoreMode") === "points" ? "points" : "houses";
+  return { rows, cols, mode, cap: sheetScoreCap(rows, cols, mode) };
 }
 
 function syncScoreCap() {
-  const { cap } = sheetFromForm();
+  const { cap, mode } = sheetFromForm();
   const note = $("score-cap");
-  if (note) note.textContent = readGroup("scoreMode") === "points" ? "" : `Cette feuille peut contenir au plus ${cap} maisons.`;
+  if (note) note.textContent = `Cette feuille peut contenir au plus ${cap} ${mode === "points" ? "points" : "maisons"}.`;
   const input = $("scoreLimit");
   if (input) {
     input.max = String(cap);

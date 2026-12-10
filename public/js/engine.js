@@ -80,6 +80,16 @@ export function sheetHouseCap(rows, cols) {
   return Math.max(1, across * down);
 }
 
+/** Mode « points » : au plus un enfant pour deux croisements (chaque enfant est un point de l'autre joueur). */
+export function sheetPointCap(rows, cols) {
+  return Math.max(1, Math.floor(((Number(rows) + 1) * (Number(cols) + 1)) / 2));
+}
+
+/** Objectif le plus haut possible sur cette feuille, selon le comptage. */
+export function sheetScoreCap(rows, cols, scoreMode = "houses") {
+  return scoreMode === "points" ? sheetPointCap(rows, cols) : sheetHouseCap(rows, cols);
+}
+
 export function normalizeSettings(input = {}) {
   const d = defaultSettings();
   const timeMode = ["none", "global", "turn"].includes(input.timeMode) ? input.timeMode : d.timeMode;
@@ -92,8 +102,9 @@ export function normalizeSettings(input = {}) {
 
   const rows = clampInt(input.rows, 2, 32, d.rows);
   const cols = clampInt(input.cols, 2, 32, d.cols);
+  const scoreMode = input.scoreMode === "points" ? "points" : "houses";
   let scoreLimit = clampInt(input.scoreLimit, 0, 500, 0);
-  const cap = sheetHouseCap(rows, cols);
+  const cap = sheetScoreCap(rows, cols, scoreMode);
   if (scoreLimit > cap) scoreLimit = cap;
 
   return {
@@ -111,7 +122,7 @@ export function normalizeSettings(input = {}) {
     sound: input.sound !== false,
     closeMode: input.closeMode === "hand" ? "hand" : "auto",
     // « houses » : une maison vaut 1 point. « points » : une maison vaut le nombre d'enfants dedans.
-    scoreMode: input.scoreMode === "points" ? "points" : "houses",
+    scoreMode,
     p1Name: cleanName(input.p1Name, d.p1Name),
     p2Name: cleanName(input.p2Name, d.p2Name),
     turnSeconds: timeMode === "turn" ? 0 : clampInt(input.turnSeconds, 0, 120, 0),
