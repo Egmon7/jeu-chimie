@@ -261,8 +261,8 @@ const TURN_SECONDS = 20;
 
 function readSettingsFromForm() {
   const { rows, cols } = SHEET;
-  const scoreMode = readGroup("score");
-  const scoreLimit = scoreMode === "custom" ? Number($("scoreLimit").value) : Number(scoreMode);
+  const scorePick = readGroup("score");
+  const scoreLimit = scorePick === "custom" ? Number($("scoreLimit").value) : Number(scorePick);
   let opponent = app.formMode;
   if (app.formMode === "custom") opponent = readGroup("opponent") || "solo";
   const soloName = app.formMode === "solo" || (app.formMode === "custom" && opponent === "solo");
@@ -283,7 +283,9 @@ function readSettingsFromForm() {
       turnSeconds: TURN_SECONDS,
       difficulty: readGroup("difficulty"),
       sound: app.prefs.sound,
-      closeMode: readGroup("closeMode"),
+      // L'ordinateur encercle toujours seul (le choix « Dessiner seul » n'existe plus).
+      closeMode: "auto",
+      scoreMode: readGroup("scoreMode") === "points" ? "points" : "houses",
       p1Name: $("p1Name").value,
       p2Name: soloName ? "Robot" : $("p2Name").value,
     }),
@@ -303,7 +305,7 @@ function fillForm(prefs) {
   setGroup("p2Color", prefs.p2Color === "orange" ? "red" : prefs.p2Color);
   syncPenColors("p1Color");
   setGroup("difficulty", prefs.difficulty);
-  setGroup("closeMode", prefs.closeMode === "hand" ? "hand" : "auto");
+  setGroup("scoreMode", prefs.scoreMode === "points" ? "points" : "houses");
   $("p1Name").value = prefs.p1Name || "Joueur 1";
   $("p2Name").value = !prefs.p2Name || prefs.p2Name === "Robot" ? "Joueur 2" : prefs.p2Name;
   syncFormBits();
@@ -339,7 +341,7 @@ function sheetFromForm() {
 function syncScoreCap() {
   const { cap } = sheetFromForm();
   const note = $("score-cap");
-  if (note) note.textContent = `Cette feuille peut contenir au plus ${cap} maisons.`;
+  if (note) note.textContent = readGroup("scoreMode") === "points" ? "" : `Cette feuille peut contenir au plus ${cap} maisons.`;
   const input = $("scoreLimit");
   if (input) {
     input.max = String(cap);
@@ -368,13 +370,26 @@ function paintWinRule() {
   const mode = readGroup("score");
   const target = mode === "custom" ? Number($("scoreLimit").value) || 0 : Number(mode) || 0;
   const minutes = formMinutes();
+  const byPoints = readGroup("scoreMode") === "points";
+  const unit = byPoints ? "points" : "maisons";
   note.textContent = target && minutes
-    ? `Premier à ${target} gagne, sinon le plus de maisons après ${minutes} min.`
+    ? `Premier à ${target} gagne, sinon le plus de ${unit} après ${minutes} min.`
     : target
-      ? `Premier à ${target} maisons gagne.`
+      ? `Premier à ${target} ${unit} gagne.`
       : minutes
-        ? `Le plus de maisons après ${minutes} min gagne.`
-        : "Toute la feuille : le plus de maisons gagne.";
+        ? `Le plus de ${unit} après ${minutes} min gagne.`
+        : `Toute la feuille : le plus de ${unit} gagne.`;
+  const rule = $("count-rule");
+  if (rule) rule.textContent = scoreModeRule(byPoints ? "points" : "houses");
+  const unitLabel = $("score-custom-unit");
+  if (unitLabel) unitLabel.textContent = unit;
+}
+
+/** La règle de comptage en une phrase. */
+function scoreModeRule(mode) {
+  return mode === "points"
+    ? "Chaque enfant enfermé vaut 1 point : une maison de 4 enfants rapporte 4 points. Manger une maison prend tous ses points."
+    : "Une maison vaut 1 point, même avec plusieurs enfants dedans. Manger une maison prend son point.";
 }
 
 function foldName(value) {
@@ -643,8 +658,9 @@ function soloGames(games = loadHistory()) {
   return (games || []).filter((game) => game.mode === "solo" && Number(game.userSeat) === 0);
 }
 
+/** Nombre de maisons (pas le score en mode « points ») : partie en cours ou partie gardée. */
 function housesOf(game, seat = 0) {
-  const scores = game.scores;
+  const scores = game.houseCount || game.scores;
   const value = Array.isArray(scores) ? scores[seat] : scores?.[seat];
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
@@ -850,6 +866,8 @@ function startChallenge(id) {
     p1Name: name,
     p2Name: "Robot",
     closeMode: item.id === "precision" ? "hand" : app.prefs.closeMode,
+    // Les défis parlent de maisons : on y compte toujours les maisons.
+    scoreMode: "houses",
     difficulty: item.id === "expert" ? "expert" : app.prefs.difficulty,
     scoreLimit: item.id === "dominate" ? 10 : item.id === "speed" ? 0 : app.prefs.scoreLimit,
     timeMode: item.id === "speed" ? "none" : app.prefs.timeMode,
@@ -1545,7 +1563,7 @@ function openWatchers() {
 }
 
 function matchRuleText(game) {
-  const parts = ["1 point par maison"];
+  const parts = [game.settings.scoreMode === "points" ? "1 point par enfant" : "1 point par maison"];
   if (Number(game.settings.scoreLimit) > 0) parts.push(`Premier à ${game.settings.scoreLimit}`);
   if (game.settings.timeMode === "global") {
     const minutes = Math.max(1, Math.round(Number(game.settings.timeLimit) / 60));
@@ -2246,6 +2264,7 @@ function sendLearnSolo(game, entry) {
       starter: game.starter,
       extraTurn: game.settings?.extraTurn !== false,
       scoreLimit: Number(game.settings?.scoreLimit) || 0,
+      scoreMode: game.settings?.scoreMode || "houses",
       difficulty: entry.difficulty,
       moves: steps.join(""),
       scores: game.scores.slice(0, 2),
@@ -2268,7 +2287,10 @@ function recordGame() {
     mode: app.mode,
     size: `${game.rows}×${game.cols}`,
     names: app.players.map((player) => player.name),
-    scores: game.scores.slice(),
+    // « scores » garde toujours le nombre de maisons (statistiques du compte) ; en mode « points », le score est dans « points ».
+    scores: game.settings?.scoreMode === "points" ? (game.houseCount || [0, 0]).slice() : game.scores.slice(),
+    points: game.settings?.scoreMode === "points" ? game.scores.slice() : null,
+    scoreMode: game.settings?.scoreMode === "points" ? "points" : "houses",
     winner: game.winner,
     userSeat,
     reason: game.reason,
@@ -2477,6 +2499,7 @@ function claimRobotCoins(game, entry, steps) {
       starter: game.starter,
       extraTurn: game.settings?.extraTurn !== false,
       scoreLimit: Number(game.settings?.scoreLimit) || 0,
+      scoreMode: game.settings?.scoreMode || "houses",
       timeMode: game.settings?.timeMode || "none",
       timeLimit: Number(game.settings?.timeLimit) || 0,
       difficulty: entry.difficulty,
@@ -3758,7 +3781,8 @@ function renderTourneyLobby(msg) {
   $("lobby-share").hidden = true;
   $("lobby-present").hidden = true;
   $("lobby-launch").hidden = true;
-  $("lobby-rules").textContent = `${final ? "15" : "10"} minutes · 20 s par tour · égalité : la maison suivante décide`;
+  const count = msg.settings?.scoreMode === "points" ? "1 point par enfant" : "1 point par maison";
+  $("lobby-rules").textContent = `${count} · ${final ? "15" : "10"} minutes · 20 s par tour · égalité : la maison suivante décide`;
   $("lobby-seats").innerHTML = [0, 1].map((index) => {
     const seat = seats[index] || {};
     return `<p><strong>${esc(seat.name || "Joueur")}</strong><span>${seat.connected ? "Là" : "Pas encore là"}</span></p>`;
@@ -3858,10 +3882,16 @@ function renderLobby(msg) {
  * Invitation acceptée : partie rapide. Celui qui invite choisit le temps et l'objectif (couleurs et
  * encerclement sont choisis par le système), l'autre patiente puis confirme, et la feuille s'ouvre.
  */
-function quickRuleText(minutes, target) {
-  return minutes
-    ? `Premier à ${target} gagne, sinon le plus de maisons après ${minutes} min.`
-    : `Premier à ${target} maisons gagne.`;
+function quickRuleText(minutes, target, mode = "houses") {
+  const unit = mode === "points" ? "points" : "maisons";
+  const count = mode === "points" ? "1 point par enfant. " : "1 point par maison. ";
+  return count + (minutes
+    ? `Premier à ${target} gagne, sinon le plus de ${unit} après ${minutes} min.`
+    : `Premier à ${target} ${unit} gagne.`);
+}
+
+function quickMode() {
+  return document.querySelector('[data-quick="scoreMode"] [aria-pressed="true"]')?.dataset.value === "points" ? "points" : "houses";
 }
 
 function quickPick(group) {
@@ -3869,7 +3899,7 @@ function quickPick(group) {
 }
 
 function paintQuickRule() {
-  $("lobby-quick-rule").textContent = quickRuleText(quickPick("minutes"), quickPick("target") || 10);
+  $("lobby-quick-rule").textContent = quickRuleText(quickPick("minutes"), quickPick("target") || 10, quickMode());
 }
 
 function renderQuickLobby(msg) {
@@ -3880,6 +3910,7 @@ function renderQuickLobby(msg) {
   const proposed = msg.ready?.[0] === true;
   const minutes = msg.settings?.timeMode === "global" ? Math.round((Number(msg.settings.timeLimit) || 600) / 60) : 0;
   const target = Number(msg.settings?.scoreLimit) || 10;
+  const mode = msg.settings?.scoreMode === "points" ? "points" : "houses";
   document.querySelector("#screen-lobby .eyebrow").textContent = "Partie rapide";
   $("lobby-code").hidden = true;
   $("lobby-share").hidden = true;
@@ -3893,13 +3924,13 @@ function renderQuickLobby(msg) {
     // Celui qui invite : le petit réglage, puis il attend la confirmation.
     $("lobby-quick").hidden = proposed;
     $("lobby-present").hidden = true;
-    $("lobby-rules").textContent = proposed ? quickRuleText(minutes, target) : "Choisis vite les règles : les couleurs et l’encerclement sont choisis pour vous.";
+    $("lobby-rules").textContent = proposed ? quickRuleText(minutes, target, mode) : "Choisis vite les règles : les couleurs et l’encerclement sont choisis pour vous.";
     $("lobby-status").textContent = proposed ? `En attente : ${guest} confirme…` : `${guest} patiente dans la salle d’attente.`;
     if (!proposed) paintQuickRule();
     return;
   }
   // L'invité : il patiente pendant le réglage, puis confirme.
-  $("lobby-rules").textContent = proposed ? quickRuleText(minutes, target) : "";
+  $("lobby-rules").textContent = proposed ? quickRuleText(minutes, target, mode) : "";
   $("lobby-status").textContent = proposed ? "Les règles sont prêtes. On y va ?" : `${host} règle la partie…`;
   const here = msg.ready?.[1] === true;
   $("lobby-present").hidden = !proposed;
@@ -4919,7 +4950,8 @@ async function createOfficialTourney(event) {
     }
   }
   error.hidden = true;
-  const result = await tourneyCall("/api/admin/tourneys", { name, size, startsAt: startsAt || undefined });
+  const scoreMode = $("admin-tourney-count").value === "points" ? "points" : "houses";
+  const result = await tourneyCall("/api/admin/tourneys", { name, size, startsAt: startsAt || undefined, scoreMode });
   if (!result.ok) {
     error.textContent = result.error;
     error.hidden = false;
@@ -5036,19 +5068,21 @@ function renderHistory() {
       minute: "2-digit",
     });
     const diff = item.difficulty ? ` · ${DIFF_LABEL[item.difficulty] || ""}` : "";
-    const left = Number(item.scores?.[0]) || 0;
-    const right = Number(item.scores?.[1]) || 0;
+    const shown = Array.isArray(item.points) ? item.points : item.scores;
+    const left = Number(shown?.[0]) || 0;
+    const right = Number(shown?.[1]) || 0;
     const names = Array.isArray(item.names) ? item.names : [];
     const foeIndex = item.userSeat === 1 ? 0 : 1;
     const foe = item.mode === "online" ? (names[foeIndex] || "Adversaire") : "";
     const mine = item.userSeat === 0 || item.userSeat === 1 ? item.userSeat : null;
-    const myScore = mine == null ? left : (Number(item.scores?.[mine]) || 0);
-    const foeScore = mine == null ? right : (Number(item.scores?.[1 - mine]) || 0);
+    const myScore = mine == null ? left : (Number(shown?.[mine]) || 0);
+    const foeScore = mine == null ? right : (Number(shown?.[1 - mine]) || 0);
     const cause = item.mode === "online" && REASON[item.reason] ? ` · ${REASON[item.reason]}` : "";
     const detail = item.mode === "online"
       ? `Contre ${esc(foe)} · ${esc(item.size || "")}${esc(cause)}`
       : `${esc(item.size)} · ${modeLabel[item.mode] || ""}${esc(diff)}`;
-    const score = item.mode === "online" ? `${myScore} – ${foeScore}` : `${left} – ${right}`;
+    const unit = Array.isArray(item.points) ? " pts" : "";
+    const score = item.mode === "online" ? `${myScore} – ${foeScore}${unit}` : `${left} – ${right}${unit}`;
     return `<article class="history-item"><div><strong>${result}</strong><span>${detail}</span></div><div><b>${score}</b><span>${esc(when)}</span></div></article>`;
   }).join("");
 }
@@ -5445,6 +5479,9 @@ function renderTourneyRoom(state) {
   const myMatch = state.matches?.find((match) => match.room);
   $("tourney-room-name").textContent = state.name;
   $("tourney-room-code").textContent = state.code;
+  $("tourney-room-count").textContent = state.scoreMode === "points"
+    ? "Comptage par points : 1 enfant = 1 point."
+    : "Comptage par maisons : 1 maison = 1 point.";
   let status;
   if (finished) status = state.winner ? `Tournoi terminé : ${state.winner.name}${state.winner.you ? " (toi)" : ""} gagne !` : "Tournoi terminé.";
   else if (myMatch) status = "Ton match est prêt : clique sur « Jouer ».";
@@ -5688,7 +5725,8 @@ async function createTourney() {
   error.hidden = true;
   const submit = $("tourney-new-form").querySelector('button[type="submit"]');
   submit.disabled = true;
-  const result = await tourneyCall("/api/tourneys", { name, size: tourneyNewSize });
+  const scoreMode = readGroup("tourneyScoreMode") === "points" ? "points" : "houses";
+  const result = await tourneyCall("/api/tourneys", { name, size: tourneyNewSize, scoreMode });
   submit.disabled = false;
   if (!result.ok) {
     error.textContent = result.error;
@@ -7311,7 +7349,7 @@ function bind() {
     paintQuickRule();
   });
   $("lobby-quick-go").addEventListener("click", () => {
-    sendInRoom("quick-setup", { minutes: quickPick("minutes"), target: quickPick("target") || 10 });
+    sendInRoom("quick-setup", { minutes: quickPick("minutes"), target: quickPick("target") || 10, scoreMode: quickMode() });
   });
   $("lobby-launch").addEventListener("click", () => sendInRoom("launch"));
   $("chat-open").addEventListener("click", () => toggleChat());

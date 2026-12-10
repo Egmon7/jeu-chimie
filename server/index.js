@@ -857,6 +857,7 @@ app.post("/api/learn/solo", api(async (req, res) => {
     cols,
     extraTurn: body.extraTurn !== false,
     scoreLimit: Number(body.scoreLimit) || 0,
+    scoreMode: body.scoreMode,
     difficulty: level,
   });
   const starter = Number(body.starter) === 1 ? 1 : 0;
@@ -1132,7 +1133,7 @@ app.post("/api/admin/tourneys", api(async (req, res) => {
   }
   let result = { error: "code" };
   for (let tries = 0; tries < 5 && result.error === "code"; tries += 1) {
-    result = await createTourney({ creatorId: id, name, code: newTourneyCode(), official: true, size, startsAt });
+    result = await createTourney({ creatorId: id, name, code: newTourneyCode(), official: true, size, startsAt, scoreMode: req.body?.scoreMode });
   }
   if (result.error) {
     tourneyError(res, result);
@@ -1200,7 +1201,7 @@ app.post("/api/tourneys", api(async (req, res) => {
   const size = Number(req.body?.size) === 8 ? 8 : 4;
   let result = { error: "code" };
   for (let tries = 0; tries < 5 && result.error === "code"; tries += 1) {
-    result = await createTourney({ creatorId: id, name, code: newTourneyCode(), size });
+    result = await createTourney({ creatorId: id, name, code: newTourneyCode(), size, scoreMode: req.body?.scoreMode });
   }
   if (result.error) {
     tourneyError(res, result);
@@ -1546,6 +1547,7 @@ app.post("/api/coins/robot", api(async (req, res) => {
     cols,
     extraTurn: body.extraTurn !== false,
     scoreLimit: Number(body.scoreLimit) || 0,
+    scoreMode: body.scoreMode,
     timeMode: String(body.timeMode || "none"),
     timeLimit: Number(body.timeLimit) || undefined,
     difficulty: level,
@@ -1814,9 +1816,21 @@ function validGame(entry) {
   });
   if (scores.some((score) => score < 0)) return null;
   if (scores[0] + scores[1] > Math.floor(((sheet.rows + 1) * (sheet.cols + 1)) / 2)) return null;
+  // Partie comptée en points : « scores » reste le nombre de maisons, « points » le score de la partie.
+  let points = null;
+  if (entry.scoreMode === "points") {
+    const most = Math.floor(((sheet.rows + 1) * (sheet.cols + 1)) / 2);
+    points = (Array.isArray(entry.points) ? entry.points.slice(0, 2) : []).map((score) => {
+      const n = Number(score);
+      return Number.isInteger(n) && n >= 0 && n <= most ? n : -1;
+    });
+    if (points.length !== 2 || points.some((score) => score < 0) || points[0] + points[1] > most) return null;
+    if (points[0] < scores[0] || points[1] < scores[1]) return null;
+  }
+  const decisive = points || scores;
   const winner = entry.winner === 0 || entry.winner === 1 || entry.winner === "draw" ? entry.winner : "draw";
   if (reason === "board" || reason === "score") {
-    const expected = scores[0] > scores[1] ? 0 : scores[1] > scores[0] ? 1 : "draw";
+    const expected = decisive[0] > decisive[1] ? 0 : decisive[1] > decisive[0] ? 1 : "draw";
     if (winner !== expected) return null;
   }
   const at = Number(entry.at);
@@ -1827,6 +1841,7 @@ function validGame(entry) {
     size: sheet.size,
     names: entry.names.slice(0, 2).map((name) => cleanName(name, "Joueur")),
     scores,
+    points,
     durationMs: Number.isInteger(Number(entry.durationMs)) && Number(entry.durationMs) > 0 && Number(entry.durationMs) < 6 * 60 * 60 * 1000 ? Number(entry.durationMs) : null,
     behind: entry.behind === true,
     clean: entry.clean === true,
@@ -2200,6 +2215,7 @@ async function startTourneyMatches(code) {
     if (!(await markMatchPlaying(match.id, roomCode))) continue;
     const settings = normalizeSettings({
       ...TOURNEY_RULES[match.round],
+      scoreMode: match.score_mode,
       p1Name: match.p1_name,
       p2Name: match.p2_name,
       ...basePens(),
@@ -2542,6 +2558,11 @@ function saveOnlineMatch(room) {
     const n = Number(game.scores?.[seat]);
     return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
   });
+  // Les statistiques du compte comptent toujours les maisons ; en mode « points », le score de la partie est gardé à part.
+  const byPoints = game.settings?.scoreMode === "points";
+  const houses = byPoints
+    ? [0, 1].map((seat) => Math.max(0, Math.trunc(Number(game.houseCount?.[seat]) || 0)))
+    : scores;
   const winner = game.winner === 0 || game.winner === 1 || game.winner === "0" || game.winner === "1"
     ? Number(game.winner)
     : "draw";
@@ -2558,7 +2579,8 @@ function saveOnlineMatch(room) {
       mode: "online",
       size: `${Number(game.rows) || 0}x${Number(game.cols) || 0}`,
       names,
-      scores,
+      scores: houses,
+      points: byPoints ? scores : null,
       winner,
       userSeat: seat,
       reason: game.reason ? String(game.reason).slice(0, 24) : null,
@@ -3379,6 +3401,7 @@ socket.on("move", (move, ack) => {
       timeMode: minutes ? "global" : "none",
       timeLimit: minutes ? minutes * 60 : room.settings.timeLimit,
       scoreLimit: target,
+      scoreMode: payload.scoreMode === "points" ? "points" : "houses",
     });
     room.ready = [true, false];
     emitState(room, { type: "proposed" });
@@ -3402,6 +3425,7 @@ socket.on("move", (move, ack) => {
     if (patch.timeMode === "none" || patch.timeMode === "global") next.timeMode = patch.timeMode;
     if (Number.isFinite(Number(patch.timeLimit))) next.timeLimit = Number(patch.timeLimit);
     if (Number.isFinite(Number(patch.scoreLimit))) next.scoreLimit = Number(patch.scoreLimit);
+    if (patch.scoreMode === "houses" || patch.scoreMode === "points") next.scoreMode = patch.scoreMode;
     room.settings = normalizeSettings(next);
     room.accepted = false;
     emitState(room, { type: "settings" });

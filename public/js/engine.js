@@ -53,6 +53,7 @@ export function defaultSettings() {
     difficulty: "medium",
     sound: true,
     closeMode: "auto",
+    scoreMode: "houses",
     p1Name: "Joueur 1",
     p2Name: "Joueur 2",
   };
@@ -109,6 +110,8 @@ export function normalizeSettings(input = {}) {
     difficulty: DIFFICULTIES.includes(input.difficulty) ? input.difficulty : d.difficulty,
     sound: input.sound !== false,
     closeMode: input.closeMode === "hand" ? "hand" : "auto",
+    // « houses » : une maison vaut 1 point. « points » : une maison vaut le nombre d'enfants dedans.
+    scoreMode: input.scoreMode === "points" ? "points" : "houses",
     p1Name: cleanName(input.p1Name, d.p1Name),
     p2Name: cleanName(input.p2Name, d.p2Name),
     turnSeconds: timeMode === "turn" ? 0 : clampInt(input.turnSeconds, 0, 120, 0),
@@ -128,6 +131,8 @@ export function createGame(settings, starter = 0) {
     framed: Array.from({ length: rows + 1 }, () => Array(cols + 1).fill(null)),
     houses: [],
     scores: [0, 0],
+    // Nombre de maisons de chacun, quel que soit le mode de comptage (statistiques du compte).
+    houseCount: [0, 0],
     current: start,
     starter: start,
     status: "playing",
@@ -141,6 +146,7 @@ export function createGame(settings, starter = 0) {
       timeLimit: s.timeLimit,
       scoreLimit: s.scoreLimit,
       closeMode: s.closeMode,
+      scoreMode: s.scoreMode,
       turnSeconds: s.turnSeconds,
       suddenDeath: s.suddenDeath,
     },
@@ -168,6 +174,7 @@ export function cloneGame(game) {
       children: house.children.map((dot) => ({ ...dot })),
     })),
     scores: game.scores.slice(),
+    houseCount: (game.houseCount || [0, 0]).slice(),
     settings: { ...game.settings },
   };
 }
@@ -668,6 +675,7 @@ function swallowHouses(game, player) {
     for (const old of olds) {
       old.alive = false;
       game.scores[old.owner] = Math.max(0, game.scores[old.owner] - (old.value || 1));
+      if (game.houseCount) game.houseCount[old.owner] = Math.max(0, game.houseCount[old.owner] - (old.count || 1));
       for (const dot of old.loop) game.framed[dot.r][dot.c] = player;
       for (const kid of old.children) game.framed[kid.r][kid.c] = player;
     }
@@ -678,11 +686,14 @@ function swallowHouses(game, player) {
 /** La maison que le mangeur trace autour des maisons prises, si aucune maison neuve ne les entoure déjà. Renvoie les points gagnés. */
 function drawTakenHouses(game, player, taken, fresh) {
   let gained = 0;
+  let houses = 0;
   for (const { olds, loop, children } of taken) {
     const value = olds.reduce((sum, old) => sum + (old.value || 1), 0);
+    const count = olds.reduce((sum, old) => sum + (old.count || 1), 0);
     const wrapped = olds.every((old) => fresh.some((house) => old.loop.every((dot) => strictlyInside(house.loop, dot.r, dot.c))));
     if (wrapped) continue;
     gained += value;
+    houses += count;
     if (loop.length < 4 || !children.length) continue;
     const key = houseKey(children);
     if ((game.houses || []).some((house) => house.alive && house.owner === player && house.key === key)) continue;
@@ -692,10 +703,45 @@ function drawTakenHouses(game, player, taken, fresh) {
         if (strictlyInside(loop, r, c)) cells.push({ r, c });
       }
     }
-    game.houses.push({ owner: player, loop, children, key, alive: true, value });
+    game.houses.push({ owner: player, loop, children, key, alive: true, value, count });
     sealHouse(game, player, { cells, children });
   }
-  return gained;
+  return { gained, houses };
+}
+
+/** Ce que vaut une maison neuve : 1, ou le nombre d'enfants dedans en mode « points ». */
+function houseValue(game, children) {
+  return game.settings?.scoreMode === "points" ? Math.max(1, children.length) : 1;
+}
+
+/**
+ * Mode « points » : une maison neuve qui englobe une maison mangée vaut les points de la maison mangée
+ * (pas un point par pointillé de son contour), plus les enfants libres hors de ce contour.
+ * Renvoie la correction à ajouter au score.
+ */
+function repriceWrapping(game, fresh, taken) {
+  if (game.settings?.scoreMode !== "points" || !taken.length) return 0;
+  const olds = taken.flatMap((group) => group.olds);
+  let delta = 0;
+  for (const house of fresh) {
+    const inside = olds.filter((old) => old.loop.every((dot) => strictlyInside(house.loop, dot.r, dot.c)));
+    if (!inside.length) continue;
+    const oldDots = new Set();
+    for (const old of inside) {
+      for (const dot of old.loop) oldDots.add(`${dot.r},${dot.c}`);
+      for (const kid of old.children || []) oldDots.add(`${kid.r},${kid.c}`);
+    }
+    const free = house.children.filter((kid) => !oldDots.has(`${kid.r},${kid.c}`)).length;
+    const value = Math.max(1, free + inside.reduce((sum, old) => sum + (old.value || 1), 0));
+    delta += value - (house.value || 1);
+    house.value = value;
+  }
+  return delta;
+}
+
+function addHouses(game, player, n) {
+  if (!game.houseCount) game.houseCount = [0, 0];
+  game.houseCount[player] += n;
 }
 export function enclosures(game) {
   if (!game?.houses) return [];
@@ -779,7 +825,7 @@ export function skipTurn(game) {
 }
 
 /**
- * Pose un pointillé. Une maison fermée vaut 1 point, quel que soit le nombre d'enfants dedans.
+ * Pose un pointillé. Une maison fermée vaut 1 point, ou le nombre d'enfants dedans en mode « points ».
  * Un enfant déjà mangé ne sert plus de lien. Contourner une maison retire son point.
  */
 export function applyMove(game, move, options = {}) {
@@ -791,20 +837,27 @@ export function applyMove(game, move, options = {}) {
 
   const manual = options.autoClose === false;
   const houses = manual ? [] : newHouses(game, player);
+  const firstFresh = game.houses.length;
   for (const house of houses) {
+    const value = houseValue(game, house.children);
     game.houses.push({
       owner: player,
       loop: house.loop,
       children: house.children,
       key: house.key,
       alive: true,
+      value,
+      count: 1,
     });
-    game.scores[player] += 1;
+    game.scores[player] += value;
+    addHouses(game, player, 1);
     sealHouse(game, player, house);
   }
   const taken = manual ? [] : swallowHouses(game, player);
   const eaten = taken.length;
-  game.scores[player] += drawTakenHouses(game, player, taken, houses);
+  const won = drawTakenHouses(game, player, taken, houses);
+  game.scores[player] += won.gained + repriceWrapping(game, game.houses.slice(firstFresh, firstFresh + houses.length), taken);
+  addHouses(game, player, won.houses);
   game.movesPlayed += 1;
   const pending = manual && canCatch(game, player);
 
@@ -848,6 +901,7 @@ export function closeByHand(game, loop) {
     }
   }
   const house = { loop: clean, children, key, cells };
+  const value = houseValue(game, children);
   game.houses.push({
     owner: player,
     loop: clean,
@@ -855,8 +909,11 @@ export function closeByHand(game, loop) {
     key,
     cells,
     alive: true,
+    value,
+    count: 1,
   });
-  game.scores[player] += 1;
+  game.scores[player] += value;
+  addHouses(game, player, 1);
   sealHouse(game, player, house);
   const eaten = swallowHouses(game, player).length;
   const limit = game.settings.scoreLimit;

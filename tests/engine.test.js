@@ -80,6 +80,49 @@ crowded.current = 0;
 const oneHouse = applyMove(crowded, { r: 2, c: 3 });
 assert(oneHouse.completed === 1 && crowded.scores[0] === 1, "une maison vaut 1 point, pas un point par enfant");
 
+// Mode « points » : une maison vaut le nombre d'enfants dedans.
+const counted = createGame({ rows: 3, cols: 3, extraTurn: false, timeMode: "none", scoreMode: "points" });
+counted.dots[1][1] = 1;
+counted.dots[1][2] = 1;
+for (const [r, c] of wall.slice(0, -1)) counted.dots[r][c] = 0;
+counted.current = 0;
+const twoKids = applyMove(counted, { r: 2, c: 3 });
+assert(twoKids.completed === 1 && counted.scores[0] === 2, "en mode points, deux enfants valent 2 points");
+assert(counted.houseCount[0] === 1, "le compteur de maisons reste à 1");
+assert(crowded.houseCount[0] === 1, "en mode maisons, le compteur suit le score");
+
+/** Le joueur 0 ferme une maison de deux enfants, puis le joueur 1 la mange en faisant le tour de la feuille. */
+function eatBigHouse(scoreMode) {
+  const game = createGame({ rows: 4, cols: 5, extraTurn: false, timeMode: "none", scoreMode });
+  game.current = 1;
+  applyMove(game, { r: 2, c: 2 });
+  game.current = 1;
+  applyMove(game, { r: 2, c: 3 });
+  for (const [r, c] of [[1, 1], [1, 2], [1, 3], [1, 4], [2, 1], [2, 4], [3, 1], [3, 2], [3, 3]]) {
+    game.current = 0;
+    applyMove(game, { r, c });
+  }
+  const before = game.scores[0];
+  const seen = new Set();
+  for (let r = 0; r <= 4; r += 1) {
+    for (let c = 0; c <= 5; c += 1) {
+      if (r !== 0 && r !== 4 && c !== 0 && c !== 5) continue;
+      if (seen.has(`${r},${c}`)) continue;
+      seen.add(`${r},${c}`);
+      game.current = 1;
+      applyMove(game, { r, c });
+    }
+  }
+  return { game, before };
+}
+const bigPoints = eatBigHouse("points");
+assert(bigPoints.before === 2, "la maison de deux enfants vaut 2 points");
+assert(bigPoints.game.scores[0] === 0, "manger la maison retire ses 2 points");
+assert(bigPoints.game.scores[1] === 2, "le mangeur récupère les 2 points");
+assert(bigPoints.game.houseCount[0] === 0 && bigPoints.game.houseCount[1] === 1, "la maison passe d'un compteur à l'autre");
+const bigHouses = eatBigHouse("houses");
+assert(bigHouses.before === 1 && bigHouses.game.scores[1] === 1, "en mode maisons, la même maison vaut 1");
+
 const dead = createGame({ rows: 3, cols: 3, extraTurn: false, timeMode: "none" });
 dead.dots[1][1] = 1;
 dead.framed[1][1] = 0;

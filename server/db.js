@@ -297,6 +297,10 @@ async function migrate(owner) {
   await owner.query("ALTER TABLE tournament_matches ADD COLUMN IF NOT EXISTS room_code text");
   await owner.query("ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS starts_at timestamptz");
   await owner.query("ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS unlisted boolean NOT NULL DEFAULT false");
+  // Comptage du tournoi : « houses » (1 point par maison) ou « points » (1 point par enfant).
+  await owner.query("ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS score_mode text NOT NULL DEFAULT 'houses'");
+  // Partie comptée en points : score de la partie (la colonne scores garde toujours le nombre de maisons).
+  await owner.query("ALTER TABLE games ADD COLUMN IF NOT EXISTS points jsonb");
   await owner.query(`
     CREATE TABLE IF NOT EXISTS push_marks (
       player_id uuid NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
@@ -670,9 +674,12 @@ export async function insertGame(playerId, entry) {
   const winner = entry.winner === 0 || entry.winner === 1 || entry.winner === "0" || entry.winner === "1"
     ? String(Number(entry.winner))
     : "draw";
+  const points = Array.isArray(entry.points) && entry.points.length >= 2
+    ? entry.points.slice(0, 2).map((n) => (Number.isFinite(Number(n)) ? Math.max(0, Math.trunc(Number(n))) : 0))
+    : null;
   await pool.query(
-    `INSERT INTO games (id, player_id, played_at, mode, sheet, names, scores, winner, user_seat, reason, difficulty, duration_ms, behind, clean, opponent_id, opponent_higher, tourney)
-     VALUES ($1, $2, to_timestamp($3 / 1000.0), $4, $5, $6::text::jsonb, $7::text::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+    `INSERT INTO games (id, player_id, played_at, mode, sheet, names, scores, winner, user_seat, reason, difficulty, duration_ms, behind, clean, opponent_id, opponent_higher, tourney, points)
+     VALUES ($1, $2, to_timestamp($3 / 1000.0), $4, $5, $6::text::jsonb, $7::text::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::text::jsonb)
      ON CONFLICT (id) DO NOTHING`,
     [
       entry.id,
@@ -692,6 +699,7 @@ export async function insertGame(playerId, entry) {
       isUuid(entry.opponentId) ? entry.opponentId : null,
       entry.opponentHigher === true,
       entry.tourney === true,
+      points ? jsonBody(points) : null,
     ],
   );
   forgetRanking();
@@ -727,7 +735,7 @@ export async function gameStats(playerId) {
 
 export async function listGames(playerId) {
   const { rows } = await pool.query(
-    `SELECT id, played_at, mode, sheet, names, scores, winner, user_seat, reason, difficulty, duration_ms, behind, clean, opponent_id, opponent_higher, tourney
+    `SELECT id, played_at, mode, sheet, names, scores, points, winner, user_seat, reason, difficulty, duration_ms, behind, clean, opponent_id, opponent_higher, tourney
      FROM games WHERE player_id = $1 ORDER BY played_at DESC LIMIT 40`,
     [playerId],
   );
@@ -742,6 +750,7 @@ function gameOut(row) {
     size: row.sheet,
     names: row.names,
     scores: row.scores,
+    points: Array.isArray(row.points) ? row.points : null,
     winner: winnerOut(row.winner),
     userSeat: row.user_seat,
     reason: row.reason,
@@ -762,7 +771,7 @@ export const DEFI_DAY_CAP = 150;
 /** Les parties des 8 derniers jours : assez pour la semaine en cours. */
 export async function recentGames(playerId) {
   const { rows } = await pool.query(
-    `SELECT id, played_at, mode, sheet, names, scores, winner, user_seat, reason, difficulty, duration_ms, behind, clean, opponent_id, opponent_higher, tourney
+    `SELECT id, played_at, mode, sheet, names, scores, points, winner, user_seat, reason, difficulty, duration_ms, behind, clean, opponent_id, opponent_higher, tourney
      FROM games WHERE player_id = $1 AND played_at > now() - interval '8 days' ORDER BY played_at DESC LIMIT 500`,
     [playerId],
   );
@@ -1173,7 +1182,7 @@ export async function recentTourneyOf(playerId) {
   return rows[0]?.code || "";
 }
 
-export async function createTourney({ creatorId, name, code, official = false, size = 4, startsAt = null }) {
+export async function createTourney({ creatorId, name, code, official = false, size = 4, startsAt = null, scoreMode = "houses" }) {
   try {
     return await inTransaction(async (client) => {
       if (!official) {
@@ -1181,8 +1190,8 @@ export async function createTourney({ creatorId, name, code, official = false, s
         if (active) return { error: "active", code: active };
       }
       const { rows } = await client.query(
-        "INSERT INTO tournaments (code, name, creator_id, official, size, starts_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-        [code, name, creatorId, official, size, startsAt],
+        "INSERT INTO tournaments (code, name, creator_id, official, size, starts_at, score_mode) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        [code, name, creatorId, official, size, startsAt, scoreMode === "points" ? "points" : "houses"],
       );
       if (!official) {
         await client.query("INSERT INTO tournament_players (tournament_id, player_id) VALUES ($1, $2)", [rows[0].id, creatorId]);
@@ -1287,7 +1296,7 @@ export async function launchTourney(code, playerId) {
 
 export async function tourneyMatchesToStart(code) {
   const { rows } = await pool.query(
-    `SELECT m.id, m.round, m.slot, m.p1, m.p2, a.name AS p1_name, b.name AS p2_name
+    `SELECT m.id, m.round, m.slot, m.p1, m.p2, a.name AS p1_name, b.name AS p2_name, t.score_mode
      FROM tournament_matches m
      JOIN tournaments t ON t.id = m.tournament_id
      JOIN profiles a ON a.id = m.p1
@@ -1382,7 +1391,7 @@ export async function tourneyPlayerIds(code) {
 
 export async function tourneyState(code, viewerId) {
   const { rows } = await pool.query(
-    "SELECT id, code, name, size, creator_id, official, status, winner_id, runner_up_id, created_at, starts_at FROM tournaments WHERE code = $1",
+    "SELECT id, code, name, size, creator_id, official, status, winner_id, runner_up_id, created_at, starts_at, score_mode FROM tournaments WHERE code = $1",
     [code],
   );
   const tourney = rows[0];
@@ -1409,6 +1418,7 @@ export async function tourneyState(code, viewerId) {
     name: tourney.name,
     size: tourney.size,
     official: tourney.official,
+    scoreMode: tourney.score_mode === "points" ? "points" : "houses",
     status: tourney.status,
     youIn: byId.has(viewerId),
     youCreator: !tourney.official && tourney.creator_id === viewerId,

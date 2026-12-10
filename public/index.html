@@ -294,6 +294,7 @@
           <div class="tourney-box tourney-room">
             <p class="tourney-room-name" id="tourney-room-name"></p>
             <p class="tourney-room-code">Code : <strong id="tourney-room-code"></strong></p>
+            <p class="tourney-room-code" id="tourney-room-count"></p>
             <p class="tourney-room-status" id="tourney-room-status"></p>
             <ul class="tourney-room-seats" id="tourney-room-seats"></ul>
             <div class="tourney-bracket" id="tourney-bracket" hidden></div>
@@ -380,7 +381,7 @@
         <p class="eyebrow">Nouvelle feuille</p>
         <h1 id="setup-title">Partie solo</h1>
         <p class="lead" id="setup-lead"></p>
-        <p class="rule-note">On pose un point sur les croisements. Une forme vide ne compte pas. Plusieurs points dans la même maison font toujours 1 point. Encercler la maison de l’autre prend son point, et plus personne ne joue dedans.</p>
+        <p class="rule-note">On pose un point sur les croisements. Une forme vide ne compte pas. Encercler la maison de l’autre la prend, et plus personne ne joue dedans.</p>
 
         <div class="names-first">
           <label class="name-label" data-show="solo local online custom">Nom durant la partie
@@ -391,20 +392,21 @@
           </label>
         </div>
 
-        <fieldset>
-          <legend>Encerclement</legend>
-          <div class="choices" data-field="closeMode">
-            <button type="button" data-value="auto" aria-pressed="true">Laisser le système<small>La maison se ferme seule</small></button>
-            <button type="button" data-value="hand">Dessiner seul<small>Vous tracez la maison</small></button>
-          </div>
-        </fieldset>
-
         <fieldset data-show="custom" hidden>
           <legend>Adversaire</legend>
           <div class="choices" data-field="opponent">
             <button type="button" data-value="solo" aria-pressed="true">Robot</button>
             <button type="button" data-value="local">Ami sur cet écran</button>
           </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Comptage</legend>
+          <div class="choices" data-field="scoreMode">
+            <button type="button" data-value="houses" aria-pressed="true">Compter par maisons<small>1 maison = 1 point</small></button>
+            <button type="button" data-value="points">Compter par points<small>1 enfant = 1 point</small></button>
+          </div>
+          <p class="win-rule" id="count-rule" aria-live="polite"></p>
         </fieldset>
 
         <fieldset>
@@ -426,7 +428,7 @@
             <button type="button" data-value="20">20</button>
             <button type="button" data-value="custom">Autre</button>
           </div>
-          <label id="score-custom" hidden>Premier à <input id="scoreLimit" type="number" min="1" max="42" value="15"> maisons</label>
+          <label id="score-custom" hidden>Premier à <input id="scoreLimit" type="number" min="1" max="42" value="15"> <span id="score-custom-unit">maisons</span></label>
           <p class="score-cap" id="score-cap"></p>
           <p class="win-rule" id="win-rule" aria-live="polite"></p>
         </fieldset>
@@ -495,6 +497,11 @@
             <button type="button" data-value="10" aria-pressed="true">10 min</button>
             <button type="button" data-value="15">15 min</button>
             <button type="button" data-value="20">20 min</button>
+          </div>
+          <p class="lobby-quick-title">Comptage</p>
+          <div class="choices compact" data-quick="scoreMode">
+            <button type="button" data-value="houses" aria-pressed="true">Par maisons</button>
+            <button type="button" data-value="points">Par points</button>
           </div>
           <p class="lobby-quick-title">Premier à</p>
           <div class="choices compact" data-quick="target">
@@ -921,6 +928,13 @@
               </select>
             </label>
             <label class="admin-field">
+              <span>Comptage</span>
+              <select id="admin-tourney-count">
+                <option value="houses" selected>Par maisons (1 maison = 1 point)</option>
+                <option value="points">Par points (1 enfant = 1 point)</option>
+              </select>
+            </label>
+            <label class="admin-field">
               <span>Date et heure (facultatif)</span>
               <input id="admin-tourney-when" type="datetime-local">
             </label>
@@ -1035,6 +1049,13 @@
         <input id="tourney-name" type="text" maxlength="40" autocomplete="off" required placeholder="Ex. Coupe du quartier">
       </label>
       <p class="tourney-code-error" id="tourney-name-error" hidden></p>
+      <fieldset class="tourney-field">
+        <legend>Comptage</legend>
+        <div class="choices compact" data-field="tourneyScoreMode">
+          <button type="button" data-value="houses" aria-pressed="true">Par maisons<small>1 maison = 1 point</small></button>
+          <button type="button" data-value="points">Par points<small>1 enfant = 1 point</small></button>
+        </div>
+      </fieldset>
       <ul class="tourney-facts" id="tourney-new-facts">
         <li>4 places, dont la tienne.</li>
         <li>Tu reçois un lien à envoyer à 3 amis.</li>
