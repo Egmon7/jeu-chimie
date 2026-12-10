@@ -262,7 +262,10 @@ const TURN_SECONDS = 20;
 function readSettingsFromForm() {
   const { rows, cols } = SHEET;
   const scorePick = readGroup("score");
-  const scoreLimit = scorePick === "custom" ? Number($("scoreLimit").value) : Number(scorePick);
+  // En mode « par points », aucun objectif : la partie se gagne au temps.
+  const scoreLimit = readGroup("scoreMode") === "points"
+    ? 0
+    : scorePick === "custom" ? Number($("scoreLimit").value) : Number(scorePick);
   let opponent = app.formMode;
   if (app.formMode === "custom") opponent = readGroup("opponent") || "solo";
   const soloName = app.formMode === "solo" || (app.formMode === "custom" && opponent === "solo");
@@ -369,9 +372,10 @@ function paintWinRule() {
   const note = $("win-rule");
   if (!note) return;
   const mode = readGroup("score");
-  const target = mode === "custom" ? Number($("scoreLimit").value) || 0 : Number(mode) || 0;
-  const minutes = formMinutes();
   const byPoints = readGroup("scoreMode") === "points";
+  // En mode « par points », pas d'objectif : la partie se gagne au temps.
+  const target = byPoints ? 0 : mode === "custom" ? Number($("scoreLimit").value) || 0 : Number(mode) || 0;
+  const minutes = formMinutes();
   const unit = byPoints ? "points" : "maisons";
   note.textContent = target && minutes
     ? `Premier à ${target} gagne, sinon le plus de ${unit} après ${minutes} min.`
@@ -398,7 +402,17 @@ function foldName(value) {
 }
 
 function syncFormBits() {
-  $("score-custom").hidden = readGroup("score") !== "custom";
+  // En mode « par points », on gagne au temps : pas d'objectif de score, et pas de partie illimitée.
+  const byPoints = readGroup("scoreMode") === "points";
+  const scoreFieldset = $("score-fieldset");
+  if (scoreFieldset) scoreFieldset.hidden = byPoints;
+  const unlimited = document.querySelector('[data-field="minutes"] [data-value="0"]');
+  if (unlimited) {
+    unlimited.hidden = byPoints;
+    unlimited.disabled = byPoints;
+    if (byPoints && unlimited.getAttribute("aria-pressed") === "true") setGroup("minutes", 10);
+  }
+  $("score-custom").hidden = byPoints || readGroup("score") !== "custom";
   syncScoreCap();
   paintWinRule();
   document.querySelectorAll("[data-show]").forEach((el) => {
