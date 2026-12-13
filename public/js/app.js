@@ -5335,6 +5335,68 @@ function bracketMarkupList(state) {
   return `<div class="tb-list">${crown}${blocks}</div>`;
 }
 
+/** Les tours du plus grand au plus petit (sert au rendu vertical et à l'aperçu). */
+const BRACKET_ROUNDS = [
+  { round: "round16", title: "Huitièmes de finale", n: 8, short: "Huitième" },
+  { round: "quarter", title: "Quarts de finale", n: 4, short: "Quart" },
+  { round: "semi", title: "Demi-finales", n: 2, short: "Demi" },
+  { round: "final", title: "Finale", n: 1, short: "Finale" },
+];
+
+/** Arbre vertical (haut → bas) : un tour par rangée, valable pour 4, 8 et 16. */
+function verticalBracketMarkup(state) {
+  const present = BRACKET_ROUNDS.filter((r) => state.matches.some((match) => match.round === r.round));
+  const rows = present.map((r, index) => {
+    const cards = [];
+    for (let slot = 1; slot <= r.n; slot += 1) {
+      const match = state.matches.find((item) => item.round === r.round && item.slot === slot);
+      if (match) cards.push(bracketCard(match, r.n === 1 ? "Finale" : `${r.short} ${slot}`));
+    }
+    const connect = index < present.length - 1 ? `<div class="tbv-connect" aria-hidden="true"></div>` : "";
+    return `<div class="tbv-round"><h4 class="tbv-title">${r.title}</h4><div class="tbv-cards">${cards.join("")}</div></div>${connect}`;
+  });
+  const crown = state.winner
+    ? `<div class="tbv-crown"><img class="tb-cup" src="img/hub/trophy-final.png" alt=""><span class="tb-champion">${esc(state.winner.name)}${state.winner.you ? " (toi)" : ""}</span></div>`
+    : "";
+  return `<div class="tbv">${rows.join("")}${crown}</div>`;
+}
+
+/** Données d'exemple pour l'aperçu Admin : un tournoi joué jusqu'au bout. */
+function sampleBracketState(size) {
+  const names = ["Lina", "Noé", "Sofia", "Adam", "Maya", "Imran", "Zoé", "Léo", "Inès", "Rayan", "Jade", "Sami", "Nour", "Yanis", "Aya", "Tom"];
+  const startAt = BRACKET_ROUNDS.findIndex((r) => r.n === size / 2);
+  const rounds = BRACKET_ROUNDS.slice(startAt);
+  let advancers = Array.from({ length: size }, (_, i) => ({ name: names[i % names.length], key: `p${i}` }));
+  const players = advancers.slice();
+  const matches = [];
+  for (const r of rounds) {
+    const next = [];
+    for (let slot = 1; slot <= r.n; slot += 1) {
+      const a = advancers[(slot - 1) * 2];
+      const b = advancers[(slot - 1) * 2 + 1];
+      matches.push({ round: r.round, slot, p1: a, p2: b, status: "done", winner: a.key });
+      next.push(a);
+    }
+    advancers = next;
+  }
+  return { code: "", name: `Aperçu — tournoi à ${size}`, size, status: "finished", players, winner: { name: advancers[0].name }, matches };
+}
+
+/** Ouvre le dialog Admin avec un arbre vertical d'exemple (4, 8 ou 16), sans toucher aux vrais tournois. */
+function openBracketPreview(size) {
+  adminBracketCode = ""; // le rafraîchissement auto n'écrasera pas l'aperçu
+  const state = sampleBracketState(size);
+  $("admin-bracket-title").textContent = state.name;
+  $("admin-bracket-status").textContent = `Exemple de mise en page · ${size} joueurs, élimination directe`;
+  $("admin-bracket-seats").hidden = true;
+  const box = $("admin-bracket");
+  box.hidden = false;
+  box.className = "tourney-bracket is-preview";
+  box.dataset.code = "";
+  box.innerHTML = verticalBracketMarkup(state);
+  $("admin-bracket-dialog").hidden = false;
+}
+
 function bracketMarkup(state) {
   const semi = (slot) => state.matches.find((match) => match.round === "semi" && match.slot === slot);
   const final = state.matches.find((match) => match.round === "final");
@@ -7712,6 +7774,9 @@ function bind() {
   $("admin-bracket-close").addEventListener("click", () => {
     $("admin-bracket-dialog").hidden = true;
     adminBracketCode = "";
+  });
+  document.querySelectorAll("[data-bracket-preview]").forEach((button) => {
+    button.addEventListener("click", () => openBracketPreview(Number(button.dataset.bracketPreview)));
   });
   $("admin-bracket-dialog").addEventListener("click", (event) => {
     if (event.target === event.currentTarget) {
