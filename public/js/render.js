@@ -113,7 +113,7 @@ export class BoardView {
   hit(x, y) {
     const game = this.game;
     if (!game || !this.geom) return null;
-    const limit = Math.max(14, this.geom.cell * 0.46);
+    const limit = Math.max(18, this.geom.cell * 0.5);
     let best = null;
     let bestDist = limit;
     for (let r = 0; r <= game.rows; r += 1) {
@@ -313,16 +313,15 @@ export class BoardView {
         return;
       }
       // On retient l'appui même si le coup n'est pas encore permis (animation du coup adverse) :
-      // c'est au lever du doigt que le jeu décide, pas à la pose.
-      this.press = hit
-        ? {
-          id: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          hit,
-          scale: window.visualViewport?.scale || 1,
-        }
-        : null;
+      // c'est au lever du doigt que le jeu décide, pas à la pose. On le retient aussi quand la pose
+      // tombe un peu à côté d'un croisement : si le doigt se lève pile dessus, le point passe quand même.
+      this.press = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        hit,
+        scale: window.visualViewport?.scale || 1,
+      };
       return;
     }
     if (event.type === "pointercancel" || event.type === "pointerleave") {
@@ -332,7 +331,7 @@ export class BoardView {
         const moved = Math.hypot(event.clientX - this.press.x, event.clientY - this.press.y);
         const press = this.press;
         this.press = null;
-        if (moved <= 28) this.onMove(press.hit);
+        if (moved <= 28 && press.hit) this.onMove(press.hit);
         return;
       }
       this.press = null;
@@ -349,7 +348,9 @@ export class BoardView {
     const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
     const scale = window.visualViewport?.scale || 1;
     if (moved > 28 || Math.abs(scale - press.scale) > 0.08) return;
-    this.onMove(press.hit);
+    // On pose là où le doigt se lève (plus fidèle à la visée), sinon là où il s'est posé.
+    const chosen = hit || press.hit;
+    if (chosen) this.onMove(chosen);
   }
 
   frameProgress(player, now) {
