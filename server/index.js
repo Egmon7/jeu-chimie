@@ -90,6 +90,8 @@ import {
   tourneyPeople,
   deleteOfficial,
   deleteFriendTourney,
+  adminDeleteTourney,
+  playerTourneys,
   officialDueCodes,
   officialTourneys,
   robotOverview,
@@ -692,6 +694,7 @@ app.get("/api/admin", api(async (req, res) => {
     ...overview,
     live: liveSnapshot(),
     tourneys: await officialTourneys(null, { all: true }),
+    friendTourneys: await playerTourneys(),
     robot: await robotOverview(),
     learn: await learnOverview(),
   });
@@ -1161,6 +1164,25 @@ app.post("/api/admin/tourneys/delete", api(async (req, res) => {
   res.json({ ok: true, tourneys: await officialTourneys(null, { all: true }) });
 }));
 
+app.post("/api/admin/friend-tourneys/delete", api(async (req, res) => {
+  const id = await adminAccount(req, res);
+  if (!id) return;
+  const code = tourneyCode(req.body?.code);
+  const result = code ? await adminDeleteTourney(code) : { error: "unknown" };
+  if (result.error) {
+    tourneyError(res, result);
+    return;
+  }
+  // Les inscrits encore sur la page du tournoi sont renvoyés.
+  const gone = { code, name: result.name, status: "cancelled", official: false, youIn: true, youCreator: false, deleted: true };
+  for (const sock of io.sockets.sockets.values()) {
+    if (result.players.includes(sock.data.account)) sock.emit("tourney", gone);
+  }
+  broadcastTourneyLater(code);
+  tourneysChanged();
+  res.json({ ok: true, friendTourneys: await playerTourneys() });
+}));
+
 app.post("/api/admin/tourneys/start", api(async (req, res) => {
   const id = await adminAccount(req, res);
   if (!id) return;
@@ -1179,7 +1201,12 @@ app.get("/api/tourneys/:code", api(async (req, res) => {
   if (!id) return;
   const code = tourneyCode(req.params.code);
   const state = code ? await tourneyState(code, id) : null;
-  if (!state || (!state.youIn && !state.official)) {
+  if (!state) {
+    res.status(404).json({ error: "Aucun tournoi avec ce code." });
+    return;
+  }
+  // Un joueur ne voit que les tournois où il est inscrit ou les officiels ; l'admin voit tout (pour la modération).
+  if (!state.youIn && !state.official && !isAdminAccount(await readProfile(id))) {
     res.status(404).json({ error: "Aucun tournoi avec ce code." });
     return;
   }

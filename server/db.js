@@ -1148,6 +1148,51 @@ export async function officialTourneys(viewerId, { all = false } = {}) {
   }));
 }
 
+/** Pour l'Admin : les tournois entre amis créés par les joueurs (en attente, en cours, ou finis/annulés récemment). */
+export async function playerTourneys() {
+  const { rows } = await pool.query(
+    `SELECT t.code, t.name, t.size, t.status, t.created_at,
+       COUNT(p.player_id)::int AS players,
+       c.name AS creator_name,
+       w.name AS winner_name
+     FROM tournaments t
+     LEFT JOIN tournament_players p ON p.tournament_id = t.id
+     LEFT JOIN profiles c ON c.id = t.creator_id
+     LEFT JOIN profiles w ON w.id = t.winner_id
+     WHERE NOT t.official
+       AND (t.status IN ('waiting', 'running')
+         OR (t.status IN ('finished', 'cancelled') AND t.created_at > now() - interval '2 days'))
+     GROUP BY t.id, c.name, w.name
+     ORDER BY CASE t.status WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END, t.created_at DESC
+     LIMIT 50`,
+  );
+  return rows.map((row) => ({
+    code: row.code,
+    name: row.name,
+    size: row.size,
+    status: row.status,
+    players: row.players,
+    creator: row.creator_name || "—",
+    winner: row.winner_name || "",
+    at: new Date(row.created_at).getTime(),
+  }));
+}
+
+/** Pour l'Admin : retirer définitivement un tournoi entre amis, quel que soit son état. */
+export async function adminDeleteTourney(code) {
+  const result = await inTransaction(async (client) => {
+    const { rows } = await client.query("SELECT id, name, status, official FROM tournaments WHERE code = $1 FOR UPDATE", [code]);
+    const tourney = rows[0];
+    if (!tourney) return { error: "unknown" };
+    if (tourney.official) return { error: "unknown" }; // les officiels passent par deleteOfficial
+    const { rows: players } = await client.query("SELECT player_id FROM tournament_players WHERE tournament_id = $1", [tourney.id]);
+    await client.query("DELETE FROM tournaments WHERE id = $1", [tourney.id]);
+    return { ok: true, name: tourney.name, players: players.map((row) => row.player_id), wasFinished: tourney.status === "finished" };
+  });
+  if (result.ok && result.wasFinished) forgetRanking();
+  return result;
+}
+
 export async function tourneyHistoryOf(playerId) {
   const { rows } = await pool.query(
     `SELECT t.code, t.name, t.status, t.size,

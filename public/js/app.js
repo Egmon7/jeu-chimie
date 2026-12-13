@@ -4922,6 +4922,7 @@ function renderAdmin(data) {
   renderAdminPlayers(data.players || []);
   renderAdminOnline(data.live);
   renderAdminTourneys(data.tourneys || []);
+  renderAdminFriendTourneys(data.friendTourneys || []);
   const notes = $("admin-messages");
   notes.innerHTML = (data.notes || []).length
     ? data.notes.map((note) => `<article class="history-item admin-note"><div><strong>${esc(note.name || "Sans nom")}</strong><span>${esc(adminDate(note.at))}</span><p>${esc(note.body || "")}</p></div></article>`).join("")
@@ -4949,6 +4950,22 @@ function renderAdminTourneys(items) {
       return `<article class="history-item admin-tourney is-${esc(item.status)}" data-code="${esc(item.code)}" title="Voir l’arbre"><div><strong>${esc(item.name)}</strong><span>${esc(when)}</span><span>${esc(item.code)}</span><b>${esc(line)}</b></div><div class="admin-tourney-actions">${start}${remove}</div></article>`;
     }).join("")
     : `<p class="empty">Aucun tournoi officiel.</p>`;
+}
+
+function renderAdminFriendTourneys(items) {
+  const box = $("admin-friend-tourneys");
+  if (!box) return;
+  box.innerHTML = items.length
+    ? items.map((item) => {
+      const line = {
+        waiting: `${item.players}/${item.size} inscrits`,
+        running: "En cours",
+        finished: `Gagné par ${item.winner || "—"}`,
+        cancelled: "Annulé",
+      }[item.status] || "";
+      return `<article class="history-item admin-tourney is-${esc(item.status)}" data-code="${esc(item.code)}" title="Voir l’arbre"><div><strong>${esc(item.name)}</strong><span>Créé par ${esc(item.creator)}</span><span>${esc(item.code)} · à ${Number(item.size)}</span><b>${esc(line)}</b></div><div class="admin-tourney-actions"><button type="button" class="btn admin-friend-delete" data-code="${esc(item.code)}" data-name="${esc(item.name)}">Supprimer</button></div></article>`;
+    }).join("")
+    : `<p class="empty">Aucun tournoi de joueur en ce moment.</p>`;
 }
 
 async function createOfficialTourney(event) {
@@ -5015,6 +5032,25 @@ function deleteOfficialTourney(code, name, waiting) {
         return;
       }
       renderAdminTourneys(result.data.tourneys || []);
+      toast("Tournoi supprimé.");
+    },
+  });
+}
+
+function deleteAdminFriendTourney(code, name) {
+  askDialog({
+    kicker: "Tournoi d’un joueur",
+    title: "Supprimer ce tournoi ?",
+    text: `« ${name} » sera retiré pour tout le monde. Les inscrits encore sur la page seront renvoyés.`,
+    confirm: "Supprimer",
+    cancel: "Garder",
+    onYes: async () => {
+      const result = await tourneyCall("/api/admin/friend-tourneys/delete", { code });
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      renderAdminFriendTourneys(result.data.friendTourneys || []);
       toast("Tournoi supprimé.");
     },
   });
@@ -5311,14 +5347,6 @@ function paintBracket(box, state, running) {
     : "";
 }
 
-/** Les tours du plus grand au plus petit (sert à l'exemple d'aperçu). */
-const BRACKET_ROUNDS = [
-  { round: "round16", n: 8 },
-  { round: "quarter", n: 4 },
-  { round: "semi", n: 2 },
-  { round: "final", n: 1 },
-];
-
 /** Arbre horizontal symétrique du tournoi à 16 : 4 huitièmes de chaque côté → quarts → demies → finale au centre. */
 function bracketMarkup16(state) {
   const find = (round, slot) => state.matches.find((match) => match.round === round && match.slot === slot);
@@ -5336,42 +5364,6 @@ function bracketMarkup16(state) {
       <div class="tb16-col tb16-h tb16-r">${H(5)}${H(6)}${H(7)}${H(8)}</div>
     </div>
     <p class="tb8-hint">Fais glisser pour voir tout l’arbre.</p>`;
-}
-
-/** Données d'exemple pour l'aperçu Admin : un tournoi joué jusqu'au bout. */
-function sampleBracketState(size) {
-  const names = ["Lina", "Noé", "Sofia", "Adam", "Maya", "Imran", "Zoé", "Léo", "Inès", "Rayan", "Jade", "Sami", "Nour", "Yanis", "Aya", "Tom"];
-  const startAt = BRACKET_ROUNDS.findIndex((r) => r.n === size / 2);
-  const rounds = BRACKET_ROUNDS.slice(startAt);
-  let advancers = Array.from({ length: size }, (_, i) => ({ name: names[i % names.length], key: `p${i}` }));
-  const players = advancers.slice();
-  const matches = [];
-  for (const r of rounds) {
-    const next = [];
-    for (let slot = 1; slot <= r.n; slot += 1) {
-      const a = advancers[(slot - 1) * 2];
-      const b = advancers[(slot - 1) * 2 + 1];
-      matches.push({ round: r.round, slot, p1: a, p2: b, status: "done", winner: a.key });
-      next.push(a);
-    }
-    advancers = next;
-  }
-  return { code: "", name: `Aperçu — tournoi à ${size}`, size, status: "finished", players, winner: { name: advancers[0].name }, matches };
-}
-
-/** Ouvre le dialog Admin avec un arbre d'exemple (4, 8 ou 16), sans toucher aux vrais tournois. */
-function openBracketPreview(size) {
-  adminBracketCode = ""; // le rafraîchissement auto n'écrasera pas l'aperçu
-  const state = sampleBracketState(size);
-  $("admin-bracket-title").textContent = state.name;
-  $("admin-bracket-status").textContent = `Exemple de mise en page · ${size} joueurs, élimination directe`;
-  $("admin-bracket-seats").hidden = true;
-  const box = $("admin-bracket");
-  box.hidden = false;
-  box.className = "tourney-bracket" + (size === 8 ? " is-8" : size === 16 ? " is-16" : "");
-  box.dataset.code = "";
-  box.innerHTML = size === 16 ? bracketMarkup16(state) : size === 8 ? bracketMarkup8(state) : bracketMarkup(state);
-  $("admin-bracket-dialog").hidden = false;
 }
 
 function bracketMarkup(state) {
@@ -7752,9 +7744,6 @@ function bind() {
     $("admin-bracket-dialog").hidden = true;
     adminBracketCode = "";
   });
-  document.querySelectorAll("[data-bracket-preview]").forEach((button) => {
-    button.addEventListener("click", () => openBracketPreview(Number(button.dataset.bracketPreview)));
-  });
   $("admin-bracket-dialog").addEventListener("click", (event) => {
     if (event.target === event.currentTarget) {
       event.currentTarget.hidden = true;
@@ -7774,6 +7763,15 @@ function bind() {
     }
     const remove = event.target.closest(".admin-tourney-delete");
     if (remove) deleteOfficialTourney(remove.dataset.code, remove.dataset.name, Boolean(remove.closest(".is-waiting")));
+  });
+  $("admin-friend-tourneys").addEventListener("click", (event) => {
+    const del = event.target.closest(".admin-friend-delete");
+    if (del) {
+      deleteAdminFriendTourney(del.dataset.code, del.dataset.name);
+      return;
+    }
+    const row = event.target.closest(".admin-tourney");
+    if (row && !event.target.closest("button")) openAdminBracket(row.dataset.code);
   });
   $("tourney-new-form").addEventListener("submit", (event) => {
     event.preventDefault();
