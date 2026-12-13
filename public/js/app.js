@@ -257,7 +257,7 @@ function setGroup(field, value) {
 /** Une seule feuille (le format « Cahier ») et un seul thème : la création de partie n'en propose plus d'autres. */
 const SHEET = { rows: 32, cols: 24 };
 /** Temps de réflexion par coup, comme en tournoi : à 0, la main passe à l'autre. */
-const TURN_SECONDS = 20;
+const TURN_SECONDS = 35;
 
 function readSettingsFromForm() {
   const { rows, cols } = SHEET;
@@ -2184,7 +2184,7 @@ function onTurnTimeout() {
     return;
   }
   app.timeoutQueued = null;
-  // Temps de réflexion (20 s, comme en tournoi) : la main passe à l'autre, sans point posé.
+  // Temps de réflexion (35 s, comme en tournoi) : la main passe à l'autre, sans point posé.
   if (app.game.settings.turnSeconds > 0) {
     skipTurn(app.game);
     toast("Temps écoulé : le tour passe.");
@@ -3380,7 +3380,7 @@ function loop(ts) {
   const dt = app.lastTs ? Math.max(0, ts - app.lastTs) : 0;
   app.lastTs = ts;
   // Une fenêtre couvre la feuille (« Le système ferme », etc.) : on ne peut pas jouer, donc les chronos attendent.
-  // Sinon les 20 s de réflexion fondaient avant même le premier coup.
+  // Sinon les 35 s de réflexion fondaient avant même le premier coup.
   const covered = !$("game-overlay").hidden;
   if (app.game && app.mode !== "online" && app.mode !== "watch" && !app.paused && !covered && app.game.status === "playing") {
     const clock = tick(app.game, dt);
@@ -3797,7 +3797,7 @@ function renderTourneyLobby(msg) {
   $("lobby-present").hidden = true;
   $("lobby-launch").hidden = true;
   const count = msg.settings?.scoreMode === "points" ? "1 point par enfant" : "1 point par maison";
-  $("lobby-rules").textContent = `${count} · ${final ? "15" : "10"} minutes · 20 s par tour · égalité : la maison suivante décide`;
+  $("lobby-rules").textContent = `${count} · ${final ? "15" : "10"} minutes · 35 s par tour · égalité : la maison suivante décide`;
   $("lobby-seats").innerHTML = [0, 1].map((index) => {
     const seat = seats[index] || {};
     return `<p><strong>${esc(seat.name || "Joueur")}</strong><span>${seat.connected ? "Là" : "Pas encore là"}</span></p>`;
@@ -3900,9 +3900,13 @@ function renderLobby(msg) {
 function quickRuleText(minutes, target, mode = "houses") {
   const unit = mode === "points" ? "points" : "maisons";
   const count = mode === "points" ? "1 point par enfant. " : "1 point par maison. ";
-  return count + (minutes
+  return count + (target && minutes
     ? `Premier à ${target} gagne, sinon le plus de ${unit} après ${minutes} min.`
-    : `Premier à ${target} ${unit} gagne.`);
+    : target
+      ? `Premier à ${target} ${unit} gagne.`
+      : minutes
+        ? `Le plus de ${unit} après ${minutes} min gagne.`
+        : `Toute la feuille : le plus de ${unit} gagne.`);
 }
 
 function quickMode() {
@@ -3914,7 +3918,12 @@ function quickPick(group) {
 }
 
 function paintQuickRule() {
-  $("lobby-quick-rule").textContent = quickRuleText(quickPick("minutes"), quickPick("target") || 10, quickMode());
+  // En mode « par points », pas d'objectif : on masque « Premier à ».
+  const points = quickMode() === "points";
+  const wrap = $("lobby-quick-target-wrap");
+  if (wrap) wrap.hidden = points;
+  const target = points ? 0 : quickPick("target") || 10;
+  $("lobby-quick-rule").textContent = quickRuleText(quickPick("minutes"), target, quickMode());
 }
 
 function renderQuickLobby(msg) {
@@ -7364,7 +7373,7 @@ function bind() {
     paintQuickRule();
   });
   $("lobby-quick-go").addEventListener("click", () => {
-    sendInRoom("quick-setup", { minutes: quickPick("minutes"), target: quickPick("target") || 10, scoreMode: quickMode() });
+    sendInRoom("quick-setup", { minutes: quickPick("minutes"), target: quickMode() === "points" ? 0 : quickPick("target") || 10, scoreMode: quickMode() });
   });
   $("lobby-launch").addEventListener("click", () => sendInRoom("launch"));
   $("chat-open").addEventListener("click", () => toggleChat());

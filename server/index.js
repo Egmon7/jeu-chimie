@@ -2063,7 +2063,7 @@ function matchNote(seat, names, scores, winner, reason) {
 }
 
 /** Temps de réflexion par coup dans les parties en ligne, comme en tournoi. */
-const TURN_SECONDS = 20;
+const TURN_SECONDS = 35;
 
 const TOURNEY_RULES = {
   quarter: { timeMode: "global", timeLimit: 600, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
@@ -3116,7 +3116,7 @@ io.on("connection", (socket) => {
     if (createBlocked(socket)) return ack?.({ ok: false, error: "Trop de salles créées." });
     // Règle unique : si tu encercles, tu rejoues.
     // Stylos tirés au hasard (bleu, rouge, noir), quoi que la page envoie.
-    // Même feuille et même thème pour tous, et 20 s de réflexion par coup comme en tournoi, quoi que la page envoie.
+    // Même feuille et même thème pour tous, et 35 s de réflexion par coup comme en tournoi, quoi que la page envoie.
     const settings = normalizeSettings({
       ...payload.settings,
       ...basePens(),
@@ -3394,14 +3394,16 @@ socket.on("move", (move, ack) => {
     const found = claim(socket);
     const room = found?.room;
     if (!room || !room.direct || found.seat !== 0 || room.game || limited(`${socket.id}:quick`, 20, 60_000)) return;
+    const points = payload.scoreMode === "points";
     const minutes = [0, 10, 15, 20].includes(Number(payload.minutes)) ? Number(payload.minutes) : 10;
-    const target = [5, 10, 20].includes(Number(payload.target)) ? Number(payload.target) : 10;
+    // En mode « par points », pas d'objectif : on gagne au temps (ou à la feuille pleine).
+    const target = points ? 0 : ([5, 10, 20].includes(Number(payload.target)) ? Number(payload.target) : 10);
     room.settings = normalizeSettings({
       ...room.settings,
       timeMode: minutes ? "global" : "none",
       timeLimit: minutes ? minutes * 60 : room.settings.timeLimit,
       scoreLimit: target,
-      scoreMode: payload.scoreMode === "points" ? "points" : "houses",
+      scoreMode: points ? "points" : "houses",
     });
     room.ready = [true, false];
     emitState(room, { type: "proposed" });
@@ -3874,7 +3876,7 @@ setInterval(() => {
       const dt = room.clockAt ? Math.max(0, now - room.clockAt) : 200;
       room.clockAt = now;
       const clock = paused.global ? tickTurn(room.game, dt) : tick(room.game, dt);
-      // Temps de réflexion écoulé (tournoi, ou partie avec les 20 s par coup) : la main passe à l'autre.
+      // Temps de réflexion écoulé (tournoi, ou partie avec les 35 s par coup) : la main passe à l'autre.
       if (clock.timedOut && clock.kind === "turn" && (room.tournament || room.game.settings?.turnSeconds > 0)) {
         skipTurn(room.game);
         emitState(room, { type: "skip" });

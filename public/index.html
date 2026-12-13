@@ -224,7 +224,7 @@
               <li>Quarts et demi-finales : 10 minutes. En cas d’égalité, la prochaine maison décide.</li>
               <li>Finale : 15 minutes. En cas d’égalité, la prochaine maison décide.</li>
               <li>Au lancement, chacun voit l’arbre et touche « Jouer » : 3 minutes pour rejoindre son match.</li>
-              <li>20 secondes par tour, sinon le tour passe. Abandon = défaite.</li>
+              <li>35 secondes par tour, sinon le tour passe. Abandon = défaite.</li>
               <li>Vainqueur : +150 XP. Finaliste : +100 XP.</li>
             </ul>
           </div>
@@ -503,11 +503,13 @@
             <button type="button" data-value="houses" aria-pressed="true">Par maisons</button>
             <button type="button" data-value="points">Par points</button>
           </div>
-          <p class="lobby-quick-title">Premier à</p>
-          <div class="choices compact" data-quick="target">
-            <button type="button" data-value="5">5</button>
-            <button type="button" data-value="10" aria-pressed="true">10</button>
-            <button type="button" data-value="20">20</button>
+          <div id="lobby-quick-target-wrap">
+            <p class="lobby-quick-title">Premier à</p>
+            <div class="choices compact" data-quick="target">
+              <button type="button" data-value="5">5</button>
+              <button type="button" data-value="10" aria-pressed="true">10</button>
+              <button type="button" data-value="20">20</button>
+            </div>
           </div>
           <p class="win-rule" id="lobby-quick-rule"></p>
           <button type="button" class="btn primary" id="lobby-quick-go">Lancer</button>
