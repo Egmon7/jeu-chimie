@@ -2376,6 +2376,11 @@ body[data-page="modes"] .tourney-room-launch.btn.primary { background: #f2f4f7; 
   .tb8-hint { display: none; }
 }
 .tb-champion { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e7c56a; font-weight: 700; font-size: 0.82rem; text-align: center; }
+/* Tournoi à 16 : affichage en liste par tour (le vrai « arbre » viendra après). */
+.tb-list { display: grid; gap: 16px; width: 100%; }
+.tb-list-champion { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.tb-round-title { margin: 0 0 8px; font-size: 0.82rem; font-weight: 700; color: #9aa8ba; }
+.tb-round-cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .tb-match {
   display: grid;
   gap: 2px;

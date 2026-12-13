@@ -1117,8 +1117,8 @@ app.post("/api/admin/tourneys", api(async (req, res) => {
     return;
   }
   const size = Number(req.body?.size) || 4;
-  if (size !== 4 && size !== 8) {
-    res.status(400).json({ error: "Choisis 4 ou 8 joueurs." });
+  if (size !== 4 && size !== 8 && size !== 16) {
+    res.status(400).json({ error: "Choisis 4, 8 ou 16 joueurs." });
     return;
   }
   let startsAt = null;
@@ -1198,7 +1198,7 @@ app.post("/api/tourneys", api(async (req, res) => {
     res.status(400).json({ error: "Donne un nom au tournoi." });
     return;
   }
-  const size = Number(req.body?.size) === 8 ? 8 : 4;
+  const size = [8, 16].includes(Number(req.body?.size)) ? Number(req.body?.size) : 4;
   let result = { error: "code" };
   for (let tries = 0; tries < 5 && result.error === "code"; tries += 1) {
     result = await createTourney({ creatorId: id, name, code: newTourneyCode(), size, scoreMode: req.body?.scoreMode });
@@ -2066,10 +2066,16 @@ function matchNote(seat, names, scores, winner, reason) {
 const TURN_SECONDS = 35;
 
 const TOURNEY_RULES = {
+  round16: { timeMode: "global", timeLimit: 600, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
   quarter: { timeMode: "global", timeLimit: 600, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
   semi: { timeMode: "global", timeLimit: 600, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
   final: { timeMode: "global", timeLimit: 900, turnSeconds: TURN_SECONDS, suddenDeath: true, scoreLimit: 0 },
 };
+
+// Libellés des tours (élimination directe : huitièmes → quarts → demies → finale).
+const ROUND_PLAYED = { round16: "le huitième de finale", quarter: "le quart de finale", semi: "la demi-finale", final: "la finale" };
+const ROUND_REACHED = { round16: "en huitième de finale", quarter: "en quart de finale", semi: "en demi-finale", final: "en finale" };
+const ROUND_OTHER = { round16: "l’autre huitième de finale de ton côté", quarter: "l’autre quart de finale de ton côté", semi: "l’autre demi-finale" };
 
 function durationText(ms) {
   const total = Math.max(0, Math.round(ms / 1000));
@@ -2154,6 +2160,7 @@ function tourneyMatchAlertLater(code, match) {
       final: `La finale de « ${people.name} » est prête`,
       semi: `Ta demi-finale de « ${people.name} » commence`,
       quarter: `Ton quart de finale de « ${people.name} » commence`,
+      round16: `Ton huitième de finale de « ${people.name} » commence`,
     }[match.round];
     for (const [me, other] of [[match.p1, match.p2_name], [match.p2, match.p1_name]]) {
       await tourneyAlert(me, {
@@ -2173,7 +2180,7 @@ function tourneyResultAlertLater(result) {
     const nameOf = (id) => people.players.find((player) => player.id === id)?.name || "Un joueur";
     const code = result.code;
     if (result.round !== "final") {
-      const played = result.round === "quarter" ? "le quart de finale" : "la demi-finale";
+      const played = ROUND_PLAYED[result.round] || "le match";
       await tourneyAlert(result.loser, {
         code,
         ref: `${code}:${result.round}:out`,
@@ -2181,8 +2188,8 @@ function tourneyResultAlertLater(result) {
         body: `${nameOf(result.winner)} a gagné ${played}. Tu peux suivre la suite dans l’arbre.`,
       });
       if (result.next === "wait") {
-        const reached = result.nextRound === "final" ? "en finale" : "en demi-finale";
-        const other = result.round === "quarter" ? "l’autre quart de finale de ton côté" : "l’autre demi-finale";
+        const reached = ROUND_REACHED[result.nextRound] || "au tour suivant";
+        const other = ROUND_OTHER[result.round] || "l’autre match";
         await tourneyAlert(result.winner, {
           code,
           ref: `${code}:${result.round}:win`,
@@ -2311,7 +2318,7 @@ function remindTourneyShowUp(room, now) {
   tourneyAlertsLater(async () => {
     const people = await tourneyPeople(t.code);
     if (!people) return;
-    const label = { quarter: "ton quart de finale", semi: "ta demi-finale", final: "la finale" }[t.round] || "ton match";
+    const label = { round16: "ton huitième de finale", quarter: "ton quart de finale", semi: "ta demi-finale", final: "la finale" }[t.round] || "ton match";
     for (const seat of [0, 1]) {
       const player = room.players[seat];
       if (!player?.id || arrived[seat] || (player.connected && socketAlive(player.socketId))) continue;
@@ -3473,7 +3480,7 @@ socket.on("move", (move, ack) => {
     let room = match ? [...rooms.values()].find((item) => item.matchId === match) : null;
     const code = !match ? tourneyCode(payload.code) : "";
     if (code) {
-      const round = ["quarter", "semi", "final"].includes(payload.round) ? payload.round : "";
+      const round = ["round16", "quarter", "semi", "final"].includes(payload.round) ? payload.round : "";
       const slot = Number(payload.slot);
       room = [...rooms.values()].find((item) => item.tournament?.code === code && item.tournament.round === round && item.tournament.slot === slot) || null;
       const account = socket.data.account;
@@ -3835,7 +3842,7 @@ function noteTourneyArrival(room, seat) {
   t.waitingSent = true;
   const otherId = room.players[other]?.id;
   const left = Math.max(0, t.showUpBy - Date.now());
-  const round = { quarter: "quart de finale", semi: "demi-finale", final: "finale" }[t.round] || "match";
+  const round = { round16: "huitième de finale", quarter: "quart de finale", semi: "demi-finale", final: "finale" }[t.round] || "match";
   tourneyAlertsLater(async () => {
     const people = await tourneyPeople(t.code);
     if (!people || !isUuid(otherId)) return;

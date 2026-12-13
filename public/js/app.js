@@ -2443,7 +2443,7 @@ function showResult() {
   const { title, text, celebrate, kicker } = resultCopy();
   if (app.mode === "online" && app.tourneyMatch) {
     showOverlay({
-      kicker: app.tourneyMatch.round === "final" ? "Finale" : "Demi-finale",
+      kicker: { round16: "Huitième de finale", quarter: "Quart de finale", semi: "Demi-finale", final: "Finale" }[app.tourneyMatch.round] || "Match",
       title,
       text,
       celebrate,
@@ -3789,9 +3789,9 @@ function renderTourneyLobby(msg) {
   const seats = msg.seats || [];
   const foe = seats[1 - mine] || {};
   const final = msg.tournament.round === "final";
-  document.querySelector("#screen-lobby .eyebrow").textContent = final
-    ? "Finale du tournoi"
-    : msg.tournament.round === "quarter" ? "Quart de finale du tournoi" : "Demi-finale du tournoi";
+  document.querySelector("#screen-lobby .eyebrow").textContent =
+    { round16: "Huitième de finale du tournoi", quarter: "Quart de finale du tournoi", semi: "Demi-finale du tournoi", final: "Finale du tournoi" }[msg.tournament.round]
+    || "Match de tournoi";
   $("lobby-code").hidden = true;
   $("lobby-share").hidden = true;
   $("lobby-present").hidden = true;
@@ -4126,7 +4126,7 @@ function askWatch(match, names, own = "") {
 
 function askWatchTourney(code, round, slot, from) {
   if (!TOURNEY_CODE.test(code || "")) return;
-  const label = { quarter: "ce quart de finale", semi: "cette demi-finale", final: "la finale" }[round] || "ce match";
+  const label = { round16: "ce huitième de finale", quarter: "ce quart de finale", semi: "cette demi-finale", final: "la finale" }[round] || "ce match";
   askDialog({
     kicker: "En direct",
     title: "Voir ce match en direct ?",
@@ -4245,7 +4245,7 @@ function findMatch(match) {
   const [a, b] = match.players;
   const player = (person) => `<span class="find-player">${faceSpan(person.photo, person.look, true)}<strong title="${esc(person.name)}">${esc(person.name)}</strong></span>`;
   const state = MATCH_STATE[match.state] || MATCH_STATE.playing;
-  const round = { quarter: "Quart de finale", semi: "Demi-finale", final: "Finale" }[match.tournament] || "";
+  const round = { round16: "Huitième de finale", quarter: "Quart de finale", semi: "Demi-finale", final: "Finale" }[match.tournament] || "";
   const score = Array.isArray(match.scores)
     ? `<strong class="find-score" aria-label="Score ${Number(match.scores[0]) || 0} à ${Number(match.scores[1]) || 0}">${Number(match.scores[0]) || 0} – ${Number(match.scores[1]) || 0}</strong>`
     : "<strong>1 vs 1</strong>";
@@ -5305,7 +5305,34 @@ function paintBracket(box, state, running) {
   box.dataset.code = state.code || "";
   box.hidden = !running;
   box.classList.toggle("is-8", state.size === 8);
-  box.innerHTML = running ? (state.size === 8 ? bracketMarkup8(state) : bracketMarkup(state)) : "";
+  box.classList.toggle("is-16", state.size === 16);
+  box.innerHTML = running
+    ? (state.size === 16 ? bracketMarkupList(state) : state.size === 8 ? bracketMarkup8(state) : bracketMarkup(state))
+    : "";
+}
+
+/** Affichage en liste (tournoi à 16) : chaque tour, ses matchs. Le vrai « arbre » viendra après. */
+function bracketMarkupList(state) {
+  const champion = state.winner ? `<span class="tb-champion">${esc(state.winner.name)}${state.winner.you ? " (toi)" : ""}</span>` : "";
+  const rounds = [
+    { round: "round16", title: "Huitièmes de finale", n: 8, short: "Huitième" },
+    { round: "quarter", title: "Quarts de finale", n: 4, short: "Quart" },
+    { round: "semi", title: "Demi-finales", n: 2, short: "Demi" },
+    { round: "final", title: "Finale", n: 1, short: "Finale" },
+  ];
+  const blocks = rounds
+    .filter((r) => state.matches.some((match) => match.round === r.round))
+    .map((r) => {
+      const cards = [];
+      for (let slot = 1; slot <= r.n; slot += 1) {
+        const match = state.matches.find((item) => item.round === r.round && item.slot === slot);
+        if (match) cards.push(bracketCard(match, r.n === 1 ? "Finale" : `${r.short} ${slot}`));
+      }
+      return `<div class="tb-round"><h4 class="tb-round-title">${r.title}</h4><div class="tb-round-cards">${cards.join("")}</div></div>`;
+    })
+    .join("");
+  const crown = champion ? `<div class="tb-list-champion"><img class="tb-cup" src="img/hub/trophy-final.png" alt="">${champion}</div>` : "";
+  return `<div class="tb-list">${crown}${blocks}</div>`;
 }
 
 function bracketMarkup(state) {
@@ -5704,16 +5731,19 @@ async function launchTourney() {
 let tourneyNewSize = 4;
 
 function openTourneyNew(size = 4) {
-  tourneyNewSize = size === 8 ? 8 : 4;
+  tourneyNewSize = [8, 16].includes(size) ? size : 4;
   const friends = tourneyNewSize - 1;
+  const rounds = tourneyNewSize === 16
+    ? "Huitièmes, quarts et demi-finales de 10 min, finale de 15 min."
+    : tourneyNewSize === 8
+      ? "Quarts et demi-finales de 10 min, finale de 15 min."
+      : "Demi-finales de 10 min, finale de 15 min.";
   $("tourney-new-kicker").textContent = `Tournoi à ${tourneyNewSize}`;
   $("tourney-new-facts").innerHTML = [
     `${tourneyNewSize} places, dont la tienne.`,
     `Tu reçois un lien à envoyer à ${friends} amis.`,
     `Tu lances quand les ${tourneyNewSize} places sont prises.`,
-    tourneyNewSize === 8
-      ? "Quarts et demi-finales de 10 min, finale de 15 min."
-      : "Demi-finales de 10 min, finale de 15 min.",
+    rounds,
   ].map((line) => `<li>${line}</li>`).join("");
   if (!isConnected()) {
     toast("Connecte-toi d’abord pour créer un tournoi.");

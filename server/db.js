@@ -256,7 +256,7 @@ async function migrate(owner) {
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       code text NOT NULL UNIQUE CHECK (code ~ '^TRN-[A-HJ-NP-Z2-9]{6}$'),
       name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 40),
-      size int NOT NULL DEFAULT 4 CHECK (size IN (4, 8)),
+      size int NOT NULL DEFAULT 4 CHECK (size IN (4, 8, 16)),
       creator_id uuid NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
       official boolean NOT NULL DEFAULT false,
       status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'running', 'finished', 'cancelled')),
@@ -281,7 +281,7 @@ async function migrate(owner) {
     CREATE TABLE IF NOT EXISTS tournament_matches (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       tournament_id uuid NOT NULL REFERENCES tournaments (id) ON DELETE CASCADE,
-      round text NOT NULL CHECK (round IN ('quarter', 'semi', 'final')),
+      round text NOT NULL CHECK (round IN ('round16', 'quarter', 'semi', 'final')),
       slot int NOT NULL,
       p1 uuid REFERENCES profiles (id) ON DELETE SET NULL,
       p2 uuid REFERENCES profiles (id) ON DELETE SET NULL,
@@ -299,6 +299,11 @@ async function migrate(owner) {
   await owner.query("ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS unlisted boolean NOT NULL DEFAULT false");
   // Comptage du tournoi : « houses » (1 point par maison) ou « points » (1 point par enfant).
   await owner.query("ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS score_mode text NOT NULL DEFAULT 'houses'");
+  // Tournois à 16 joueurs : élargir les contraintes CHECK (idempotent, sans perte de données).
+  await owner.query("ALTER TABLE tournaments DROP CONSTRAINT IF EXISTS tournaments_size_check");
+  await owner.query("ALTER TABLE tournaments ADD CONSTRAINT tournaments_size_check CHECK (size IN (4, 8, 16))");
+  await owner.query("ALTER TABLE tournament_matches DROP CONSTRAINT IF EXISTS tournament_matches_round_check");
+  await owner.query("ALTER TABLE tournament_matches ADD CONSTRAINT tournament_matches_round_check CHECK (round IN ('round16', 'quarter', 'semi', 'final'))");
   // Partie comptée en points : score de la partie (la colonne scores garde toujours le nombre de maisons).
   await owner.query("ALTER TABLE games ADD COLUMN IF NOT EXISTS points jsonb");
   await owner.query(`
@@ -1276,19 +1281,28 @@ export async function launchTourney(code, playerId) {
     for (const [seat, id] of order.entries()) {
       await client.query("UPDATE tournament_players SET seat = $3 WHERE tournament_id = $1 AND player_id = $2", [tourney.id, id, seat]);
     }
-    const firstRound = order.length === 8 ? "quarter" : "semi";
+    // Chaîne des tours, du premier au dernier, avec le nombre de matchs de chacun.
+    const CHAIN = [
+      { round: "round16", matches: 8 },
+      { round: "quarter", matches: 4 },
+      { round: "semi", matches: 2 },
+      { round: "final", matches: 1 },
+    ];
+    const startAt = CHAIN.findIndex((r) => r.matches === order.length / 2);
+    if (startAt < 0) return { error: "size" };
+    // Premier tour : les joueurs, tirés au sort.
     for (let slot = 0; slot < order.length / 2; slot += 1) {
       await client.query(
         "INSERT INTO tournament_matches (tournament_id, round, slot, p1, p2) VALUES ($1, $2, $3, $4, $5)",
-        [tourney.id, firstRound, slot + 1, order[slot * 2], order[slot * 2 + 1]],
+        [tourney.id, CHAIN[startAt].round, slot + 1, order[slot * 2], order[slot * 2 + 1]],
       );
     }
-    if (firstRound === "quarter") {
-      for (const slot of [1, 2]) {
-        await client.query("INSERT INTO tournament_matches (tournament_id, round, slot) VALUES ($1, 'semi', $2)", [tourney.id, slot]);
+    // Tours suivants : des matchs vides qui se rempliront avec les gagnants.
+    for (let i = startAt + 1; i < CHAIN.length; i += 1) {
+      for (let slot = 1; slot <= CHAIN[i].matches; slot += 1) {
+        await client.query("INSERT INTO tournament_matches (tournament_id, round, slot) VALUES ($1, $2, $3)", [tourney.id, CHAIN[i].round, slot]);
       }
     }
-    await client.query("INSERT INTO tournament_matches (tournament_id, round, slot) VALUES ($1, 'final', 1)", [tourney.id]);
     await client.query("UPDATE tournaments SET status = 'running', started_at = now() WHERE id = $1", [tourney.id]);
     return { ok: true };
   });
@@ -1330,7 +1344,7 @@ export async function finishMatch({ matchId, winner, scores, reason }) {
     const { rows: tourneys } = await client.query("SELECT code FROM tournaments WHERE id = $1 FOR UPDATE", [match.tournament_id]);
     const code = tourneys[0]?.code || "";
     const loser = winner === match.p1 ? match.p2 : match.p1;
-    const nextRound = { quarter: "semi", semi: "final" }[match.round];
+    const nextRound = { round16: "quarter", quarter: "semi", semi: "final" }[match.round];
     if (nextRound) {
       const seat = match.slot % 2 === 1 ? "p1" : "p2";
       const { rows: next } = await client.query(
@@ -1404,7 +1418,7 @@ export async function tourneyState(code, viewerId) {
   );
   const { rows: matches } = await pool.query(
     `SELECT round, slot, p1, p2, status, winner, scores, reason, room_code, started_at FROM tournament_matches
-     WHERE tournament_id = $1 ORDER BY CASE round WHEN 'quarter' THEN 0 WHEN 'semi' THEN 1 ELSE 2 END, slot`,
+     WHERE tournament_id = $1 ORDER BY CASE round WHEN 'round16' THEN 0 WHEN 'quarter' THEN 1 WHEN 'semi' THEN 2 ELSE 3 END, slot`,
     [tourney.id],
   );
   const byId = new Map(players.map((row) => [row.player_id, row]));
