@@ -5510,12 +5510,22 @@ window.setInterval(() => {
   }
 }, 8000);
 
+/** Le socket a-t-il besoin qu'on le relance tout de suite (coupé alors qu'on joue encore en ligne) ? */
+function wakeSocket() {
+  if (app.socket && app.socket.disconnected && !app.ignoreOnline) app.socket.connect();
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
+  // Retour en avant-plan (surtout sur mobile) : si le socket a été coupé en arrière-plan, on le relance sans attendre.
+  wakeSocket();
   if (panelShown("tourney-room")) refreshTourneyRoom();
   if (panelShown("tourney-join")) loadOfficialTourneys(true);
   if (!$("screen-admin").hidden) loadAdmin();
 });
+
+// Le réseau revient (Wi-Fi/4G retrouvés) : on relance le socket tout de suite au lieu d'attendre le prochain essai.
+window.addEventListener("online", wakeSocket);
 
 let adminBracketCode = "";
 
