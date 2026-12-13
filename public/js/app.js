@@ -5307,58 +5307,35 @@ function paintBracket(box, state, running) {
   box.classList.toggle("is-8", state.size === 8);
   box.classList.toggle("is-16", state.size === 16);
   box.innerHTML = running
-    ? (state.size === 16 ? bracketMarkupList(state) : state.size === 8 ? bracketMarkup8(state) : bracketMarkup(state))
+    ? (state.size === 16 ? bracketMarkup16(state) : state.size === 8 ? bracketMarkup8(state) : bracketMarkup(state))
     : "";
 }
 
-/** Affichage en liste (tournoi à 16) : chaque tour, ses matchs. Le vrai « arbre » viendra après. */
-function bracketMarkupList(state) {
-  const champion = state.winner ? `<span class="tb-champion">${esc(state.winner.name)}${state.winner.you ? " (toi)" : ""}</span>` : "";
-  const rounds = [
-    { round: "round16", title: "Huitièmes de finale", n: 8, short: "Huitième" },
-    { round: "quarter", title: "Quarts de finale", n: 4, short: "Quart" },
-    { round: "semi", title: "Demi-finales", n: 2, short: "Demi" },
-    { round: "final", title: "Finale", n: 1, short: "Finale" },
-  ];
-  const blocks = rounds
-    .filter((r) => state.matches.some((match) => match.round === r.round))
-    .map((r) => {
-      const cards = [];
-      for (let slot = 1; slot <= r.n; slot += 1) {
-        const match = state.matches.find((item) => item.round === r.round && item.slot === slot);
-        if (match) cards.push(bracketCard(match, r.n === 1 ? "Finale" : `${r.short} ${slot}`));
-      }
-      return `<div class="tb-round"><h4 class="tb-round-title">${r.title}</h4><div class="tb-round-cards">${cards.join("")}</div></div>`;
-    })
-    .join("");
-  const crown = champion ? `<div class="tb-list-champion"><img class="tb-cup" src="img/hub/trophy-final.png" alt="">${champion}</div>` : "";
-  return `<div class="tb-list">${crown}${blocks}</div>`;
-}
-
-/** Les tours du plus grand au plus petit (sert au rendu vertical et à l'aperçu). */
+/** Les tours du plus grand au plus petit (sert à l'exemple d'aperçu). */
 const BRACKET_ROUNDS = [
-  { round: "round16", title: "Huitièmes de finale", n: 8, short: "Huitième" },
-  { round: "quarter", title: "Quarts de finale", n: 4, short: "Quart" },
-  { round: "semi", title: "Demi-finales", n: 2, short: "Demi" },
-  { round: "final", title: "Finale", n: 1, short: "Finale" },
+  { round: "round16", n: 8 },
+  { round: "quarter", n: 4 },
+  { round: "semi", n: 2 },
+  { round: "final", n: 1 },
 ];
 
-/** Arbre vertical (haut → bas) : un tour par rangée, valable pour 4, 8 et 16. */
-function verticalBracketMarkup(state) {
-  const present = BRACKET_ROUNDS.filter((r) => state.matches.some((match) => match.round === r.round));
-  const rows = present.map((r, index) => {
-    const cards = [];
-    for (let slot = 1; slot <= r.n; slot += 1) {
-      const match = state.matches.find((item) => item.round === r.round && item.slot === slot);
-      if (match) cards.push(bracketCard(match, r.n === 1 ? "Finale" : `${r.short} ${slot}`));
-    }
-    const connect = index < present.length - 1 ? `<div class="tbv-connect" aria-hidden="true"></div>` : "";
-    return `<div class="tbv-round"><h4 class="tbv-title">${r.title}</h4><div class="tbv-cards">${cards.join("")}</div></div>${connect}`;
-  });
-  const crown = state.winner
-    ? `<div class="tbv-crown"><img class="tb-cup" src="img/hub/trophy-final.png" alt=""><span class="tb-champion">${esc(state.winner.name)}${state.winner.you ? " (toi)" : ""}</span></div>`
-    : "";
-  return `<div class="tbv">${rows.join("")}${crown}</div>`;
+/** Arbre horizontal symétrique du tournoi à 16 : 4 huitièmes de chaque côté → quarts → demies → finale au centre. */
+function bracketMarkup16(state) {
+  const find = (round, slot) => state.matches.find((match) => match.round === round && match.slot === slot);
+  const champion = state.winner ? `<span class="tb-champion">${esc(state.winner.name)}${state.winner.you ? " (toi)" : ""}</span>` : "";
+  const H = (slot) => bracketCard(find("round16", slot), `Huitième ${slot}`);
+  const Q = (slot) => bracketCard(find("quarter", slot), `Quart ${slot}`);
+  const S = (slot) => bracketCard(find("semi", slot), `Demi ${slot}`);
+  return `<div class="tb16">
+      <div class="tb16-col tb16-h tb16-l">${H(1)}${H(2)}${H(3)}${H(4)}</div>
+      <div class="tb16-col tb16-q tb16-l">${Q(1)}${Q(2)}</div>
+      <div class="tb16-col tb16-s tb16-l">${S(1)}</div>
+      <div class="tb16-col tb16-f"><div class="tb16-crown"><img class="tb-cup" src="img/hub/trophy-final.png" alt="">${champion}</div>${bracketCard(find("final", 1), "Finale")}</div>
+      <div class="tb16-col tb16-s tb16-r">${S(2)}</div>
+      <div class="tb16-col tb16-q tb16-r">${Q(3)}${Q(4)}</div>
+      <div class="tb16-col tb16-h tb16-r">${H(5)}${H(6)}${H(7)}${H(8)}</div>
+    </div>
+    <p class="tb8-hint">Fais glisser pour voir tout l’arbre.</p>`;
 }
 
 /** Données d'exemple pour l'aperçu Admin : un tournoi joué jusqu'au bout. */
@@ -5382,7 +5359,7 @@ function sampleBracketState(size) {
   return { code: "", name: `Aperçu — tournoi à ${size}`, size, status: "finished", players, winner: { name: advancers[0].name }, matches };
 }
 
-/** Ouvre le dialog Admin avec un arbre vertical d'exemple (4, 8 ou 16), sans toucher aux vrais tournois. */
+/** Ouvre le dialog Admin avec un arbre d'exemple (4, 8 ou 16), sans toucher aux vrais tournois. */
 function openBracketPreview(size) {
   adminBracketCode = ""; // le rafraîchissement auto n'écrasera pas l'aperçu
   const state = sampleBracketState(size);
@@ -5391,9 +5368,9 @@ function openBracketPreview(size) {
   $("admin-bracket-seats").hidden = true;
   const box = $("admin-bracket");
   box.hidden = false;
-  box.className = "tourney-bracket is-preview";
+  box.className = "tourney-bracket" + (size === 8 ? " is-8" : size === 16 ? " is-16" : "");
   box.dataset.code = "";
-  box.innerHTML = verticalBracketMarkup(state);
+  box.innerHTML = size === 16 ? bracketMarkup16(state) : size === 8 ? bracketMarkup8(state) : bracketMarkup(state);
   $("admin-bracket-dialog").hidden = false;
 }
 

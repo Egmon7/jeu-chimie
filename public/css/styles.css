@@ -2376,21 +2376,36 @@ body[data-page="modes"] .tourney-room-launch.btn.primary { background: #f2f4f7; 
   .tb8-hint { display: none; }
 }
 .tb-champion { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e7c56a; font-weight: 700; font-size: 0.82rem; text-align: center; }
-/* Tournoi à 16 : affichage en liste par tour (le vrai « arbre » viendra après). */
-.tb-list { display: grid; gap: 16px; width: 100%; }
-.tb-list-champion { display: flex; align-items: center; justify-content: center; gap: 8px; }
-.tb-round-title { margin: 0 0 8px; font-size: 0.82rem; font-weight: 700; color: #9aa8ba; }
-.tb-round-cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
-/* Arbre vertical (4 / 8 / 16) : un tour par rangée, de haut en bas. */
-.tourney-bracket.is-preview { display: block; overflow-x: visible; }
-.tbv { display: grid; justify-items: center; gap: 0; width: 100%; }
-.tbv-round { display: grid; justify-items: center; gap: 6px; width: 100%; }
-.tbv-title { margin: 0; font-size: 0.78rem; font-weight: 700; color: #9aa8ba; text-align: center; }
-.tbv-cards { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: 100%; }
-.tbv-cards .tb-match { width: 160px; }
-.tbv-connect { width: 2px; height: 16px; background: #3a4b4a; margin: 6px 0; }
-.tbv-crown { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 10px; }
-.tbv-crown .tb-champion { font-size: 0.9rem; }
+/* Cartes plus compactes pour les grands arbres (8 et 16). */
+.tb8 { min-width: 520px; column-gap: 16px; }
+.tb8 .tb-match, .tb16 .tb-match { padding: 5px 5px; }
+.tb8 .tb-title, .tb16 .tb-title { font-size: 0.58rem; }
+.tb8 .tb-player, .tb16 .tb-player { font-size: 0.72rem; -webkit-line-clamp: 1; }
+.tb8 .tb-vs, .tb8 .tb-state, .tb16 .tb-vs, .tb16 .tb-state { font-size: 0.58rem; }
+/* Tournoi à 16 : arbre horizontal symétrique, cartes alignées par « space-around ». */
+.tourney-bracket.is-16 { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+.tb16 {
+  --tb-line: #3a4b4a;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(94px, 1fr);
+  align-items: stretch;
+  justify-content: center;
+  column-gap: 18px;
+  min-width: 760px;
+  min-height: 430px;
+  padding: 8px 2px 4px;
+}
+.tb16-col { position: relative; display: flex; flex-direction: column; justify-content: space-around; min-width: 0; }
+.tb16-f { justify-content: center; }
+.tb16-f .tb-match { border-color: rgba(231, 197, 106, 0.5); }
+.tb16-crown { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-bottom: 8px; }
+.tb16-crown .tb-champion { font-size: 0.86rem; }
+.tb16 .tb-match { position: relative; }
+.tb16-l:not(.tb16-f) .tb-match::after,
+.tb16-r:not(.tb16-f) .tb-match::before { content: ""; position: absolute; top: 50%; width: 9px; border-top: 1px solid var(--tb-line); }
+.tb16-l:not(.tb16-f) .tb-match::after { left: 100%; }
+.tb16-r:not(.tb16-f) .tb-match::before { right: 100%; }
 .tb-match {
   display: grid;
   gap: 2px;
