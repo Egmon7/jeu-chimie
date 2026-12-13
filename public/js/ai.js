@@ -20,7 +20,10 @@ const PROFILE = {
   easy: { ...V1_PROFILE.hard },
   medium: { ...V1_PROFILE.expert, deep: true },
   hard: { depth: 3, window: 8, reply: 5, fork: 3, chain: 4, ms: 200, max: 500, v2: true, forkMs: 400 },
-  expert: { depth: 4, window: 10, reply: 7, fork: 5, chain: 6, ms: 450, max: 1200, v2: true, deep: true, forkMs: 600 },
+  // Expert : il tourne dans un fil de fond (n'attend personne) et a 35 s par coup. On lui donne
+  // bien plus de temps et de profondeur qu'avant (il ne pensait qu'~1 s) pour qu'il voie les
+  // doubles menaces plus loin et ne laisse plus de maison.
+  expert: { depth: 5, window: 12, reply: 8, fork: 5, chain: 7, ms: 3000, max: 14000, v2: true, deep: true, forkMs: 1200 },
 };
 
 PROFILE.veryhard = PROFILE.expert;
